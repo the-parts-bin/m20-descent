@@ -300,6 +300,12 @@ grs_bitmap * texmerge_get_cached_bitmap( int tmap_bottom, int tmap_top )
 	gr_set_bitmap_data (Cache[least_recently_used].bitmap, Cache[least_recently_used].bitmap->bm_data);
 #endif
 		
+#ifdef M20_ENGINE
+	{	// m20: for the span engine (port/m20_engine.c; the sources' colours are already moved)
+		extern void m20_tex_written(void *p, int n, int do_remap);
+		m20_tex_written(Cache[least_recently_used].bitmap->bm_data, 64 * 64, 0);
+	}
+#endif
 	Cache[least_recently_used].top_bmp = bitmap_top;
 	Cache[least_recently_used].bottom_bmp = bitmap_bottom;
 	Cache[least_recently_used].last_frame_used = FrameCount;

@@ -1024,6 +1024,13 @@ void piggy_bitmap_page_in( bitmap_index bitmap )
 				piggy_critical_error();
 				goto ReDoIt;
 			}
+#ifdef M20_ENGINE
+			{	// m20: a texture's colours off 224..253, to SDRAM for the span engine (port/m20_engine.c)
+				extern void m20_tex_written(void *p, int n, int do_remap);
+				if (bmp->bm_w == 64 && bmp->bm_h == 64)
+					m20_tex_written(&Piggy_bitmap_cache_data[Piggy_bitmap_cache_next], 64 * 64, 1);
+			}
+#endif
 			Piggy_bitmap_cache_next+=bmp->bm_h*bmp->bm_w;
 		}
 	

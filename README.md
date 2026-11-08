@@ -13,10 +13,56 @@ the m20's CPU flags (the F extension, Zicboz), its clock (54 MHz, from
 320 wide, once more in the copy). It starts at 320 x 240 (each pixel 4 x 3
 on the screen; outside 320 x 200, D1X's view is full screen with the HUD
 instead of the cockpit); `make RES=640x360` builds
-`build-640x360/descent.bin`, which starts at 640 x 360 (2 x 2). It builds; it has
-not run on the board yet. The plan from here: the frame in RGB565, so that
-the span engine (`../core/rtl/span_engine.v`, as in `../quake`) can draw
-the walls.
+`build-640x360/descent.bin`, which starts at 640 x 360 (2 x 2). The span
+engine (`../core/rtl/span_engine.v`) draws the 3D view's walls and robots
+(below).
+
+## The span engine
+
+`port/m20_engine.c` sends the 3D view's opaque textured polygons (64 x 64
+bitmaps, most of the picture) to the span engine, which draws them in
+RGB565 with perspective-correct texturing straight into the frame shown,
+while the CPU keeps drawing everything else (sprites, transparent walls,
+far flat polygons, the HUD) into the 8 bpp canvas. The texture mapper's own
+edge walk gives the engine its spans, so it covers the same pixels; under
+each span the canvas gets holes (colour 255, the transparent colour), so
+that whichever drew a pixel last wins. When the frame is done the canvas's
+other pixels are written over the engine's through the palette
+(`port/m9b_video.c`, `compose()`). Frames without the engine's polygons
+(menus, briefings) are shown 8 bpp as before (the palette fades work
+there), unless the canvas still has holes (a menu over the game): then
+they're composed over the last engine frame.
+
+The game lights a polygon by picking rows of a fade table (palette remaps)
+per pixel; the engine multiplies each colour by a brightness from a small
+lightmap fitted to the corners' light, each fade row matched as one factor
+(least squares over the palette). The engine leaves colours 224..255 unlit
+(Quake's fullbright colours), so the textures' 224..253 (3% of their
+texels) are moved to the nearest other colour as they're loaded; 254 and
+255 are transparency. Textures written at run time (paged in, merged with
+their overlays, RLE-expanded) are cleaned from the data cache and empty the
+engine's texel cache.
+
+Ctrl-E on the terminal switches the engine off and on. `make PROFILE=1`
+(`build-prof/`, `build-640x360-prof/`) prints the frame rate and the
+engine's counters every 5 s, the PC profile every 15 s.
+
+Measured on the board (2026-11-08, level 1's start; the CPU numbers are
+the m9b port's texture mapper):
+
+| | engine | CPU only |
+|---|---|---|
+| 640 x 360 | 21.1 fps | 6.1 fps |
+| 320 x 240 | 16.3 fps | 11.9 fps |
+
+640 x 360 is the faster: at 320 x 240 the frame is doubled in the copy,
+every pixel of it. The engine is about 30% busy with under 1% texel misses
+(64-wide textures suit its cache); the rest is the CPU's: the composing,
+the holes under the spans, each polygon's setup, the game.
+
+The pilot's saved window size no longer overrides the build's screen
+(`main/playsave.c`): a pilot made at 320 x 240 kept a 640 x 360 build
+drawing a 320 x 240 view.
 
 **On the m9b:** it runs: pilots, menus, briefings, the levels, with sound
 effects and keyboard (and mouse) control, at about 10 fps in the first

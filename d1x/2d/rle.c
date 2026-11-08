@@ -634,6 +634,13 @@ grs_bitmap * rle_expand_texture( grs_bitmap * bmp )
 	}	
 	rle_misses++;
 	rle_expand_texture_sub( bmp, rle_cache[least_recently_used].expanded_bitmap );
+#ifdef M20_ENGINE
+	{	// m20: for the span engine (port/m20_engine.c)
+		extern void m20_tex_written(void *p, int n, int do_remap);
+		grs_bitmap *e = rle_cache[least_recently_used].expanded_bitmap;
+		m20_tex_written(e->bm_data, e->bm_rowsize * e->bm_h, e->bm_w == 64 && e->bm_h == 64);
+	}
+#endif
 	rle_cache[least_recently_used].rle_bitmap = bmp;
 	rle_cache[least_recently_used].last_used = rle_counter;
 	return rle_cache[least_recently_used].expanded_bitmap;

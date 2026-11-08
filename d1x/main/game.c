@@ -1901,7 +1901,18 @@ void game_do_render_frame(void)
 	extern unsigned int m9b_ph[4];
 	unsigned int m9b_t = *(volatile unsigned int *)(M9B_TIMING + 0xCu);
 #endif
+#ifdef M20_ENGINE
+	// m20: the span engine draws the opaque textured polygons (port/m20_engine.c),
+	// not under the cockpit's mask
+	{
+		extern int m20_engine_on;
+		m20_engine_on = !( !Game_double_buffer && (Cockpit_mode == CM_FULL_COCKPIT || Cockpit_mode == CM_REAR_VIEW) );
+	}
+#endif
 	render_frame(0);
+#ifdef M20_ENGINE
+	{ extern int m20_engine_on; m20_engine_on = 0; }
+#endif
 #ifdef M9B
 	{ extern void m9b_mask_clear(void); m9b_mask_clear(); }
 #endif

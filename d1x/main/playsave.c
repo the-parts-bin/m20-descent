@@ -1397,10 +1397,12 @@ int read_player_file()
 		kc_set_controls();
 	}
 
+#ifndef M20	// m20: the build's screen (RES) wins over the pilot's saved window
 	Game_window_w = info.Game_window_w; // ZICO - read out saved pilot data
 	Game_window_h = info.Game_window_h;
 	VR_render_width =  info.Game_window_w;
 	VR_render_height =  info.Game_window_h;
+#endif
 
 	return errno_ret;
 

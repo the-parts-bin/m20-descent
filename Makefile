@@ -23,9 +23,9 @@ D := d1x
 # 4 x 3 on the 1280 x 720 picture) or 640x360 (2 x 2, in build-640x360/)
 RES ?= 320x240
 ifeq ($(RES),320x240)
-B ?= build
+B ?= build$(if $(PROFILE),-prof)
 else
-B ?= build-$(RES)
+B ?= build-$(RES)$(if $(PROFILE),-prof)
 endif
 
 # The m20's CPU: the F extension (Descent is fixed point; picolibc's float
@@ -33,12 +33,17 @@ endif
 ARCH    := -march=rv32imf_zba_zicbop_zicsr_zifencei_zicbom_zicboz -mabi=ilp32f
 CFLAGS  := $(ARCH) -O2 -g -std=gnu89 -specs=picolibc.specs --picolibc-buildtype=release \
            -ffunction-sections -fdata-sections -funsigned-char -fcommon \
-           -DM9B -DM20 -DM20_SCREEN=\"-$(RES)\" -DNO_ASM -D__LINUX__ -DSHAREWARE -DNMONO -DRELEASE -DNDEBUG \
+           -DM9B -DM20 -DM20_ENGINE -DM20_SCREEN=\"-$(RES)\" -DNO_ASM -D__LINUX__ -DSHAREWARE -DNMONO -DRELEASE -DNDEBUG \
            -DD1XMAJOR=\"0\" -DD1XMINOR=\"40\" -DDESCENT_DATA_PATH=\"DESCENT/\" -DFF_FS_READONLY=0 \
            -Iport -I$(D)/include -I$(D)/main -I$(D)/texmap -I$(CORE_FW) -I$(CORE_FW)/fatfs \
            -Wall -Wno-unused-but-set-variable -Wno-unused-variable -Wno-parentheses \
            -Wno-pointer-sign -Wno-char-subscripts -Wno-format -Wno-unused-function \
            -Wno-implicit-int -Wno-missing-braces -Wno-unused-label -Wno-address
+# make PROFILE=1 (build-prof/, build-WxH-prof/): the frame rate every 5 s and
+# the PC samples every 15 s on the terminal (../core/tools/prof.py)
+ifdef PROFILE
+CFLAGS  += -DM9B_PROFILE -DPROF_TOP=0 -DPROF_SIZE=0x00100000u
+endif
 LDFLAGS := $(ARCH) -specs=picolibc.specs --picolibc-buildtype=release \
            -Wl,--defsym=__stack_size=0x20000 \
            -Wl,--gc-sections -Wl,-Map=$(B)/descent.map \

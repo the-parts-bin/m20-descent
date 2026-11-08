@@ -37,6 +37,7 @@
 #define PSRAM_BASE    M9B_PSRAM_BASE
 #define LINE_BLANK    (0u << 22)
 #define LINE_8BPP     (2u << 22)
+#define LINE_16BPP    (1u << 22)
 #define LINE_2X       (1u << 28)
 
 int gr_installed = 0;
@@ -53,12 +54,43 @@ static volatile uint32_t vblanks;
 static uint16_t row_of[LINES];       // the screen row each of the 720 lines shows
 static uint32_t disp_w;              // a display buffer's row: scr_w, or 2 scr_w when doubled
 
+#ifdef M20_ENGINE
+// The span engine's frames (port/m20_engine.c): RGB565, the engine's
+// polygons with the canvas's other pixels written over them (compose()).
+// A frame without the engine's polygons is shown 8 bpp as before, unless the
+// canvas still has its holes (a menu over the game): then it's composed over
+// the last engine frame ("world").
+#include "m20_engine.h"
+static uint8_t disp_fmt[NBUF];       // 1: RGB565
+static uint16_t pal565[256];         // the palette as set_colors() makes it
+static uint32_t pal888[256], pal_gen;
+static uint16_t *scratch16;          // the engine's target when the display is doubled (320 wide)
+static int world = -1;               // where the last engine frame is: a display buffer, or 0 (scratch16)
+static int has_holes;                // the canvas has holes: compose it
+static int eng_b = -1;               // the display buffer the engine draws into (640 wide)
+static int view_x, view_y, view_w, view_h;   // the 3D view (m20_video_view)
+
+void m20_video_view(int x, int y, int w, int h) {
+    view_x = x; view_y = y; view_w = w; view_h = h;
+}
+
+static void cache_flush(const void *p, uint32_t len) {
+    for (uintptr_t a = (uintptr_t)p & ~63u; a < (uintptr_t)p + len; a += 64u)
+        asm volatile("cbo.flush (%0)" :: "r"(a) : "memory");
+}
+#endif
+
 uint32_t m9b_copy_cycles;   // gr_update's copy (the profile report)
 unsigned int m9b_ph[4];     // frame phases (game.c, profile builds)
 
 static uint32_t line_8bpp(uintptr_t addr) {
     uint32_t off = (uint32_t)addr - PSRAM_BASE;
     return LINE_8BPP | ((off & 255u) / 2u) << 15 | (off >> 8);
+}
+
+static uint32_t line_16bpp(uintptr_t addr) {
+    uint32_t off = (uint32_t)addr - PSRAM_BASE;
+    return LINE_16BPP | ((off & 255u) / 2u) << 15 | (off >> 8);
 }
 
 static uint32_t irq_off(void) {
@@ -88,6 +120,12 @@ void vblank_flip(void) {
     const uint8_t *buf = disp[p];
     // All 720 lines (the 30 blank lines leave about 0.67 ms before line 0
     // is fetched), each showing screen row row_of[y] (set by gr_set_mode).
+#ifdef M20_ENGINE
+    if (disp_fmt[p]) {
+        for (uint32_t y = 0; y < LINES; y++)
+            VRAM_TABLE[y] = line_16bpp((uintptr_t)&buf[row_of[y] * disp_w * 2u]) | LINE_2X;
+    } else
+#endif
     for (uint32_t y = 0; y < LINES; y++)
         VRAM_TABLE[y] = line_8bpp((uintptr_t)&buf[row_of[y] * disp_w]) | LINE_2X;
     shown = p;
@@ -111,12 +149,121 @@ static void set_colors(const ubyte *rgb, int gamma, int dr, int dg, int db) {
         uint32_t c = (uint32_t)(r >> 1) << 11 | (uint32_t)g << 5 | (uint32_t)(b >> 1);
         if (i & 1) words[i / 2] |= c << 16;
         else words[i / 2] = c;
+#ifdef M20_ENGINE
+        pal565[i] = (uint16_t)c;
+        pal888[i] = (uint32_t)(r << 2 | r >> 4) << 16 | (uint32_t)(g << 2 | g >> 4) << 8 | (uint32_t)(b << 2 | b >> 4);
+#endif
     }
+#ifdef M20_ENGINE
+    pal_gen++;
+#endif
     uint32_t m = irq_off();
     memcpy(pal_words, words, sizeof(words));
     pal_dirty = 1;
     irq_restore(m);
 }
+
+#ifdef M20_ENGINE
+const uint32_t *m20_video_pal888(uint32_t *generation) {
+    *generation = pal_gen;
+    return pal888;
+}
+
+// The engine's target for this frame: a free display buffer (640 wide), or
+// scratch16 (doubled displays), out of the data cache first
+uint16_t *m20_video_engine_target(uint32_t *stride) {
+    *stride = scr_w;
+    if (disp_w == scr_w) {
+        int b = 0;
+        uint32_t m = irq_off();
+        while (b == shown || b == pending) b++;
+        irq_restore(m);
+        eng_b = b;   // (no display buffer's lines are left in the data cache: see compose and gr_update)
+        return (uint16_t *)disp[b];
+    }
+    if (!scratch16) {
+        scratch16 = aligned_alloc(64, (2u * scr_w * scr_h + 63u) & ~63u);
+        if (!scratch16) return NULL;
+    }
+    cache_flush(scratch16, 2u * scr_w * scr_h);
+    return scratch16;
+}
+
+// The frame in display buffer b as RGB565: the canvas's pixels over the
+// engine's (holes keep them). engine: this frame's own engine pixels are in
+// the target; otherwise the last engine frame's ("world") are.
+static void compose(int b, int engine) {
+    uint8_t *src = screen_buf;
+    uint32_t n = scr_w * scr_h, holes = 0;
+    // An engine frame's 3D view goes back to holes as it's read (the view is
+    // drawn whole every frame; menus and the status bar's gauges aren't),
+    // so that the engine's spans mostly find holes (m20_engine_span)
+    uint32_t vx0 = 0, vx1 = 0, vy0 = 0, vy1 = 0;
+    if (engine) {
+        vx0 = (uint32_t)view_x & ~3u; vx1 = (uint32_t)(view_x + view_w) & ~3u;   // (whole words inside)
+        if ((uint32_t)view_x & 3u) vx0 += 4u;
+        vy0 = (uint32_t)view_y; vy1 = (uint32_t)(view_y + view_h);
+    }
+    if (disp_w == scr_w) {
+        uint16_t *dst = (uint16_t *)disp[b];
+        int copied = !engine && b != world;
+        if (copied) memcpy(dst, disp[world], 2u * n);
+        // Four pixels at a time (all holes is the common case); each line
+        // written goes out of the data cache once done with (the engine may
+        // draw into this buffer next), so no line of it stays there
+        uintptr_t line = 0;
+        for (uint32_t y = 0; y < scr_h; y++) {
+            uint32_t *s4 = (uint32_t *)(src + y * scr_w);
+            uint16_t *drow = dst + y * scr_w;
+            int in_rows = y >= vy0 && y < vy1;
+            for (uint32_t x = 0; x < scr_w; x += 4u, s4++) {
+                if (!(x & 15u) && (s4[0] & s4[1] & s4[2] & s4[3]) == 0xFFFFFFFFu) {   // 16 holes: one test
+                    holes += 16; x += 12u; s4 += 3;
+                    continue;
+                }
+                uint32_t v = *s4;
+                if (v == 0xFFFFFFFFu) { holes += 4; continue; }
+                uint16_t *d = drow + x;
+                uintptr_t l = (uintptr_t)d & ~(uintptr_t)63;
+                if (l != line) {
+                    if (line) asm volatile("cbo.flush (%0)" :: "r"(line) : "memory");
+                    line = l;
+                }
+                if (in_rows && x >= vx0 && x < vx1) *s4 = 0xFFFFFFFFu;
+                for (uint32_t k = 0; k < 4u; k++, v >>= 8) {
+                    uint32_t c = v & 0xFFu;
+                    if (c == M20_HOLE) holes++;
+                    else d[k] = pal565[c];
+                }
+            }
+        }
+        if (line) asm volatile("cbo.flush (%0)" :: "r"(line) : "memory");
+        if (copied) cache_flush(dst, 2u * n);
+        world = b;
+    } else {   // doubled: every pixel, from scratch16 where there's a hole
+        uint32_t *dst = (uint32_t *)disp[b];
+        for (uint32_t y = 0; y < scr_h; y++) {
+            uint8_t *srow = src + y * scr_w;
+            const uint16_t *wrow = scratch16 + y * scr_w;
+            uint32_t *drow = dst + y * scr_w;
+            int in_rows = y >= vy0 && y < vy1;
+            for (uint32_t x = 0; x < scr_w; x++) {
+                uint32_t c = srow[x], v;
+                if (c == M20_HOLE) { holes++; v = wrow[x]; }
+                else {
+                    v = pal565[c];
+                    if (in_rows && x >= vx0 && x < vx1) srow[x] = M20_HOLE;
+                }
+                drow[x] = v | v << 16;
+            }
+        }
+        cache_clean(dst, 4u * n);
+        world = 0;
+    }
+    disp_fmt[b] = 1;
+    has_holes = holes != 0;
+}
+#endif
 
 void gr_update(void) {
     if (!screen_buf) return;
@@ -125,6 +272,17 @@ void gr_update(void) {
 #ifdef M9B_PROFILE
     extern uint32_t m9b_copy_cycles;
     uint32_t c0 = *(volatile uint32_t *)(M9B_TIMING + 0xCu);
+#endif
+#ifdef M20_ENGINE
+    if (m20_engine_frame) {
+        m20_engine_wait();
+        m20_engine_frame = 0;
+        if (disp_w == scr_w) b = eng_b;
+        compose(b, 1);
+    } else if (has_holes && world >= 0) {
+        compose(b, 0);
+    } else {
+    disp_fmt[b] = 0;
 #endif
     if (disp_w == scr_w) {
         memcpy(disp[b], screen_buf, scr_w * scr_h);
@@ -138,7 +296,12 @@ void gr_update(void) {
             dst[2u * i + 1u] = hi | hi << 8;
         }
     }
+#ifdef M20_ENGINE
+    cache_flush(disp[b], disp_w * scr_h);   // (none of its lines left in the cache: compose)
+    }
+#else
     cache_clean(disp[b], disp_w * scr_h);
+#endif
 #ifdef M9B_PROFILE
     m9b_copy_cycles += *(volatile uint32_t *)(M9B_TIMING + 0xCu) - c0;
 #endif
@@ -188,6 +351,18 @@ void gr_update(void) {
             extern unsigned int m9b_draw_tmap_cycles, m9b_draw_tmap_calls;
             printf("  draw_tmap %u%%, %u polygons\n", (unsigned)((uint64_t)m9b_draw_tmap_cycles * 100 / dt), m9b_draw_tmap_calls);
             m9b_draw_tmap_cycles = m9b_draw_tmap_calls = 0;
+#ifdef M20_ENGINE
+            {   // the engine's counters (../../core/rtl/span_engine.v): pixels, texel misses, busy clocks
+                volatile uint32_t *sp = (volatile uint32_t *)0x490000u;
+                static uint32_t p0, mi0, b0;
+                uint32_t pp = sp[21], mi = sp[22], bb = sp[23];
+                printf("  engine %s: %u polygons, %u spans, %u pixels, %u misses, busy %u%%, CPU waits %u%%\n",
+                       m20_engine_enable ? "on" : "off", m20_engine_faces, m20_engine_spans, pp - p0, mi - mi0,
+                       (unsigned)((uint64_t)(bb - b0) * 100 / dt), (unsigned)((uint64_t)m20_engine_wait_cycles * 100 / dt));
+                p0 = pp; mi0 = mi; b0 = bb;
+                m20_engine_faces = m20_engine_spans = m20_engine_wait_cycles = 0;
+            }
+#endif
         }
 #ifdef M9B_MEMPROF
         extern void m9b_memprof_report(void);
@@ -214,7 +389,15 @@ int gr_set_mode(u_int32_t mode) {
         for (int i = 0; i < NBUF; i++) free(disp[i]);
         uint32_t dw = w <= 320u ? 2u * w : w;
         screen_buf = aligned_alloc(64, (w * h + 63u) & ~63u);
+#ifdef M20_ENGINE
+        free(scratch16);
+        scratch16 = NULL;
+        world = -1;
+        has_holes = 0;
+        for (int i = 0; i < NBUF; i++) { disp[i] = aligned_alloc(256, (2u * dw * h + 255u) & ~255u); disp_fmt[i] = 0; }
+#else
         for (int i = 0; i < NBUF; i++) disp[i] = aligned_alloc(256, (dw * h + 255u) & ~255u);
+#endif
         if (!screen_buf || !disp[NBUF - 1]) Error("No memory for a %dx%d screen\n", (int)w, (int)h);
         memset(screen_buf, 0, w * h);
         scr_w = w;
@@ -340,7 +523,16 @@ void gr_palette_read(ubyte *pal) {
 extern void m20_screenshot(uint32_t w, uint32_t h, const uint16_t *pal565,
                            const uint8_t *pixels, uint32_t stride);   // ../core/runtime/shot.c
 
+extern void m20_screenshot16(uint32_t w, uint32_t h, const uint16_t *pixels, uint32_t stride);
+
 void m9b_screenshot(void) {
+#ifdef M20_ENGINE
+    if (shown >= 0 && disp_fmt[shown]) {   // (doubled: as shown, twice as wide)
+        m20_screenshot16(disp_w, scr_h, (const uint16_t *)disp[shown], disp_w);
+        cache_flush(disp[shown], 2u * disp_w * scr_h);   // (read: out of the cache again)
+        return;
+    }
+#endif
     const uint8_t *px = shown >= 0 ? disp[shown] : screen_buf;
     if (!px) return;
     // (a doubled display buffer: every other byte)

@@ -170,6 +170,9 @@ static char rcsid[] = "$Id: ntmap.c,v 1.1.1.1 2006/03/17 19:46:01 zicodxx Exp $"
 
 #include "../main/textures.h"
 #include "m9b_map.h"
+#ifdef M20_ENGINE
+#include "m20_engine.h"
+#endif
 #ifdef M9B
 // m9b: scanlines are cut to what the cockpit leaves visible (port/m9b_mask.c)
 extern void m9b_scanline(void (*fn)(void));
@@ -502,6 +505,13 @@ void ntmap_scanline_lighted(grs_bitmap *srcb, int y, fix xleft, fix xright, fix 
 	dx = fx_xright - fx_xleft;
 	if ((dx < 0) || (xright < 0) || (xleft > xright))		// the (xleft > xright) term is not redundant with (dx < 0) because dx is computed using integers
 		return;
+
+#ifdef M20_ENGINE
+	if (m20_engine_face_on) {	// m20: the span engine's polygon (port/m20_engine.c)
+		m20_engine_span(y, fx_xleft, fx_xright);
+		return;
+	}
+#endif
 
 	// setup to call assembler scanline renderer
 	if (dx < FIX_RECIP_TABLE_SIZE)
@@ -1119,6 +1129,18 @@ void draw_tmap(grs_bitmap *bp,int nverts,g3s_point **vertbuf)
 
 
 	Lighting_enabled = Lighting_on;
+
+#ifdef M20_ENGINE
+	// m20: the span engine's, if it takes it; the edge walk below (always
+	// the perspective one) sends it the scanlines
+	if (m20_engine_face(bp, nverts, vertbuf, Lighting_on)) {
+		Lighting_enabled = Lighting_on;
+		ntexture_map_lighted(bp, &Tmap1);
+		m20_engine_face_on = 0;
+		Lighting_on = lighting_on_save;
+		return;
+	}
+#endif
 
 	// Now, call my texture mapper.
 	if (Lighting_on) {

@@ -12,6 +12,7 @@
 // Mouse: motion from the hardware's running sums of every report, buttons
 // from the last report; the functions are D1X's SDL mouse driver's.
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "clock.h"   // CLOCK_HZ: ../../core/firmware
@@ -219,6 +220,13 @@ static void poll_uart(void) {
         }
         if (c == 27) { esc_state = 1; esc_time = now; }
         else if (c == 0x1Cu) m9b_screenshot();
+#ifdef M20_ENGINE
+        else if (c == 0x05u) {   // Ctrl-E: the span engine off and on (port/m20_engine.c)
+            extern int m20_engine_enable;
+            m20_engine_enable = !m20_engine_enable;
+            printf("span engine %s\n", m20_engine_enable ? "on" : "off");
+        }
+#endif
         else if (c == '\r' || c == '\n') uart_key(ARCH_KEY_ENTER, 0);
         else if (c == 8 || c == 127) uart_key(ARCH_KEY_BACKSP, 0);
         else if (c >= 32 && c < 127) {
