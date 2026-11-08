@@ -12,7 +12,8 @@ the m20's CPU flags (the F extension, Zicboz), its clock (54 MHz, from
 1280 x 720 picture (720 lines; columns doubled by the line table and, at
 320 wide, once more in the copy). It starts at 320 x 240 (each pixel 4 x 3
 on the screen; outside 320 x 200, D1X's view is full screen with the HUD
-instead of the cockpit), and `-640x360` is a mode too. It builds; it has
+instead of the cockpit); `make RES=640x360` builds
+`build-640x360/descent.bin`, which starts at 640 x 360 (2 x 2). It builds; it has
 not run on the board yet. The plan from here: the frame in RGB565, so that
 the span engine (`../core/rtl/span_engine.v`, as in `../quake`) can draw
 the walls.

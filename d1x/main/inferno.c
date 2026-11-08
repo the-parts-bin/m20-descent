@@ -373,11 +373,15 @@ int main(int argc,char **argv)
 #ifdef M9B
 	// m9b, m20: no command line (picolibc starts main with none): the
 	// m20 at 320x240 everywhere (each pixel 4 x 3 of the 1280 x 720
-	// picture; outside 320x200 the view is full screen, with the HUD), the
+	// picture; outside 320x200 the view is full screen, with the HUD) or
+	// 640x360 (make RES=640x360: 2 x 2), the
 	// span texture mapper (port/m9b_tmap.c), the automap at game
 	// resolution. More can come from d1x.ini.
 	if (argc < 1) {
-		static char *m9b_args[] = { "descent", "-320x240", "-menu_gameres", "-automap_gameres",
+#ifndef M20_SCREEN
+#define M20_SCREEN "-320x240"	// (the Makefile's RES)
+#endif
+		static char *m9b_args[] = { "descent", M20_SCREEN, "-menu_gameres", "-automap_gameres",
 		                            "-nocdaudio", "-nojoystick", "-tmap", "m9b", NULL };
 		argc = sizeof(m9b_args) / sizeof(*m9b_args) - 1;
 		argv = m9b_args;

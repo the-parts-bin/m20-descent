@@ -19,14 +19,21 @@ D := d1x
 # .data) from 0x800000, then bss and the heap up to a 128 KB stack at the
 # top.
 
+# The screen (D1X's mode, in the built-in command line): 320x240 (each pixel
+# 4 x 3 on the 1280 x 720 picture) or 640x360 (2 x 2, in build-640x360/)
+RES ?= 320x240
+ifeq ($(RES),320x240)
 B ?= build
+else
+B ?= build-$(RES)
+endif
 
 # The m20's CPU: the F extension (Descent is fixed point; picolibc's float
 # code and the odd float in D1X use it) and Zicboz (the runtime's memset)
 ARCH    := -march=rv32imf_zba_zicbop_zicsr_zifencei_zicbom_zicboz -mabi=ilp32f
 CFLAGS  := $(ARCH) -O2 -g -std=gnu89 -specs=picolibc.specs --picolibc-buildtype=release \
            -ffunction-sections -fdata-sections -funsigned-char -fcommon \
-           -DM9B -DM20 -DNO_ASM -D__LINUX__ -DSHAREWARE -DNMONO -DRELEASE -DNDEBUG \
+           -DM9B -DM20 -DM20_SCREEN=\"-$(RES)\" -DNO_ASM -D__LINUX__ -DSHAREWARE -DNMONO -DRELEASE -DNDEBUG \
            -DD1XMAJOR=\"0\" -DD1XMINOR=\"40\" -DDESCENT_DATA_PATH=\"DESCENT/\" -DFF_FS_READONLY=0 \
            -Iport -I$(D)/include -I$(D)/main -I$(D)/texmap -I$(CORE_FW) -I$(CORE_FW)/fatfs \
            -Wall -Wno-unused-but-set-variable -Wno-unused-variable -Wno-parentheses \
