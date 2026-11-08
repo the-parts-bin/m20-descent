@@ -371,12 +371,13 @@ int main(int argc,char **argv)
 	setbuf(stdout, NULL);	// unbuffered output via printf
 
 #ifdef M9B
-	// m9b: no command line (picolibc starts main with none): 320x200
-	// everywhere (the SoC shows it line-doubled), the span texture mapper
-	// (port/m9b_tmap.c), the automap at game resolution. More can come
-	// from d1x.ini.
+	// m9b, m20: no command line (picolibc starts main with none): the
+	// m20 at 320x240 everywhere (each pixel 4 x 3 of the 1280 x 720
+	// picture; outside 320x200 the view is full screen, with the HUD), the
+	// span texture mapper (port/m9b_tmap.c), the automap at game
+	// resolution. More can come from d1x.ini.
 	if (argc < 1) {
-		static char *m9b_args[] = { "descent", "-320x200", "-menu_gameres", "-automap_gameres",
+		static char *m9b_args[] = { "descent", "-320x240", "-menu_gameres", "-automap_gameres",
 		                            "-nocdaudio", "-nojoystick", "-tmap", "m9b", NULL };
 		argc = sizeof(m9b_args) / sizeof(*m9b_args) - 1;
 		argv = m9b_args;
@@ -580,6 +581,7 @@ int main(int argc,char **argv)
 //end addition/edit -MM
 	SCREENMODE(320,240,0);
 	SCREENMODE(320,400,0);
+	SCREENMODE(640,360,0);	// m20: 1280 x 720 halved
 	SCREENMODE(640,400,0);
 	SCREENMODE(640,480,0);
 	SCREENMODE(800,600,0);

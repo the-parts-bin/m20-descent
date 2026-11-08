@@ -12,6 +12,7 @@
 
 #include "ff.h"
 #include "m9b_map.h"
+#include "clock.h"   // CLOCK_HZ: ../../core/firmware
 
 #define CLOCK_CNT (*(volatile uint32_t*)(M9B_TIMING + 0xCu))
 
@@ -30,21 +31,21 @@ int access(const char *path, int mode) {
 
 int usleep(useconds_t us) {
     uint32_t t0 = CLOCK_CNT;
-    while (CLOCK_CNT - t0 < us * 36u) {
+    while (CLOCK_CNT - t0 < us * CLOCK_PER_US) {
     }
     return 0;
 }
 
 int gettimeofday(struct timeval *tv, void *tz) {
     (void)tz;
-    static uint32_t last, sec, frac;   // CLOCK_CNT (36 MHz) wraps every 119 s
+    static uint32_t last, sec, frac;   // CLOCK_CNT (54 MHz) wraps every 79 s
     uint32_t now = CLOCK_CNT;
     frac += now - last;
     last = now;
-    sec += frac / 36000000u;
-    frac %= 36000000u;
+    sec += frac / CLOCK_HZ;
+    frac %= CLOCK_HZ;
     tv->tv_sec = sec;
-    tv->tv_usec = frac / 36u;
+    tv->tv_usec = frac / CLOCK_PER_US;
     return 0;
 }
 

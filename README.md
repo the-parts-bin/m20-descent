@@ -1,4 +1,4 @@
-# Descent on the m9b SoC
+# Descent on the m20 SoC
 
 Descent 1 as a program for the SoC in `../core`: D1X Rebirth 0.40 (2006),
 which is Parallax's Descent 1.5 source release with its assembly rewritten
@@ -6,7 +6,18 @@ in C and a platform layer split out, built for the shareware data. It runs
 from PSRAM, uses picolibc, and reads the game data from the SD card
 through the core firmware's SD driver and FatFs.
 
-**Status:** it runs: pilots, menus, briefings, the levels, with sound
+**m20:** this is the m9b port (m9b-descent at `339b995`) moved to the m20:
+the m20's CPU flags (the F extension, Zicboz), its clock (54 MHz, from
+`../core/firmware/clock.h`), its flash disk driver, and video for its
+1280 x 720 picture (720 lines; columns doubled by the line table and, at
+320 wide, once more in the copy). It starts at 320 x 240 (each pixel 4 x 3
+on the screen; outside 320 x 200, D1X's view is full screen with the HUD
+instead of the cockpit), and `-640x360` is a mode too. It builds; it has
+not run on the board yet. The plan from here: the frame in RGB565, so that
+the span engine (`../core/rtl/span_engine.v`, as in `../quake`) can draw
+the walls.
+
+**On the m9b:** it runs: pilots, menus, briefings, the levels, with sound
 effects and keyboard (and mouse) control, at about 10 fps in the first
 level (320 x 200, full cockpit). Music: the HMP songs, pre-rendered (Music).
 

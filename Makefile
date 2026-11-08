@@ -1,6 +1,6 @@
 # Descent (D1X Rebirth 0.40, the Descent 1.5 source with its assembly
-# rewritten in C) for the m9b SoC: builds descent.bin, which the core
-# firmware's loader copies into PSRAM and runs (see README.md). Requires
+# rewritten in C) for the m20 SoC: builds descent.bin, which the core
+# firmware's loader copies into SDRAM and runs (see README.md). Requires
 # riscv64-unknown-elf-gcc and picolibc-riscv64-unknown-elf.
 
 CROSS   ?= riscv64-unknown-elf-
@@ -8,23 +8,25 @@ CC      := $(CROSS)gcc
 OBJCOPY := $(CROSS)objcopy
 SIZE    := $(CROSS)size
 
-# The m9b core (m9b-core): its firmware (SD card, FatFs) and the runtime the
-# programs share (system calls, trap handler, linker script).
+# The m20 core (../core): its firmware (SD card, the flash disk, FatFs) and
+# the runtime the programs share (system calls, trap handler, linker script).
 CORE ?= ../core
 CORE_FW := $(CORE)/firmware
 CORE_RT := $(CORE)/runtime
 D := d1x
 
-# Memory map (PSRAM, $(CORE)/runtime/m9b.ld): the image (code, rodata,
+# Memory map (SDRAM, $(CORE)/runtime/m9b.ld): the image (code, rodata,
 # .data) from 0x800000, then bss and the heap up to a 128 KB stack at the
 # top.
 
 B ?= build
 
-ARCH    := -march=rv32im_zba_zicbop_zicsr_zifencei_zicbom -mabi=ilp32
+# The m20's CPU: the F extension (Descent is fixed point; picolibc's float
+# code and the odd float in D1X use it) and Zicboz (the runtime's memset)
+ARCH    := -march=rv32imf_zba_zicbop_zicsr_zifencei_zicbom_zicboz -mabi=ilp32f
 CFLAGS  := $(ARCH) -O2 -g -std=gnu89 -specs=picolibc.specs --picolibc-buildtype=release \
            -ffunction-sections -fdata-sections -funsigned-char -fcommon \
-           -DM9B -DNO_ASM -D__LINUX__ -DSHAREWARE -DNMONO -DRELEASE -DNDEBUG \
+           -DM9B -DM20 -DNO_ASM -D__LINUX__ -DSHAREWARE -DNMONO -DRELEASE -DNDEBUG \
            -DD1XMAJOR=\"0\" -DD1XMINOR=\"40\" -DDESCENT_DATA_PATH=\"DESCENT/\" -DFF_FS_READONLY=0 \
            -Iport -I$(D)/include -I$(D)/main -I$(D)/texmap -I$(CORE_FW) -I$(CORE_FW)/fatfs \
            -Wall -Wno-unused-but-set-variable -Wno-unused-variable -Wno-parentheses \
@@ -51,9 +53,9 @@ GAME_SRC := $(MAIN:%=$(D)/main/%.c) \
             $(addprefix $(D)/texmap/, ntmap.c scanline.c tmapflat.c) \
             $(D)/cfile/cfile.c $(D)/mem/mem.c $(D)/iff/iff.c \
             $(addprefix $(D)/misc/, error.c d_io.c d_glob.c strutil.c strio.c d_delay.c compare.c d_slash.c)
-PORT_SRC := $(wildcard port/*.c) $(CORE_RT)/syscalls.c $(CORE_RT)/string.c $(CORE_RT)/trap.c
+PORT_SRC := $(wildcard port/*.c) $(CORE_RT)/syscalls.c $(CORE_RT)/string.c $(CORE_RT)/trap.c $(CORE_RT)/shot.c
 PORT_ASM := $(CORE_RT)/trap_entry.S
-FW_SRC   := $(CORE_FW)/sd.c $(CORE_FW)/diskio.c $(CORE_FW)/fatfs/ff.c $(CORE_FW)/fatfs/ffunicode.c
+FW_SRC   := $(CORE_FW)/sd.c $(CORE_FW)/diskio.c $(CORE_FW)/flashdisk.c $(CORE_FW)/fatfs/ff.c $(CORE_FW)/fatfs/ffunicode.c
 SRC      := $(GAME_SRC) $(PORT_SRC) $(FW_SRC)
 OBJ      = $(patsubst %.c,$(B)/%.o,$(notdir $(SRC))) $(patsubst %.S,$(B)/%.o,$(notdir $(PORT_ASM)))
 
@@ -70,7 +72,7 @@ all: $(B)/descent.bin
 $(B)/%.o: %.c | $(B)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(B)/string.o: CFLAGS += -fno-tree-loop-distribute-patterns -fno-builtin
+$(B)/string.o: CFLAGS += -fno-tree-loop-distribute-patterns -fno-builtin -fno-lto
 
 # The platform layer and FatFs are C99 (the game is gnu89: implicit ints).
 $(patsubst %.c,$(B)/%.o,$(notdir $(PORT_SRC) $(FW_SRC))): CFLAGS += -std=gnu11

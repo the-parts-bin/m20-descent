@@ -1,20 +1,20 @@
-// Descent on the m9b SoC: video (D1X's arch/sdl/gr.c's interface).
+// Descent on the m20 SoC: video (D1X's arch/sdl/gr.c's interface).
 //
 // The game draws into its screen canvas (screen_buf, 8 bpp) and calls
 // gr_update() when a frame is done; that copies it into one of three
 // display buffers, cleans it from the data cache and has the
 // vertical-blank interrupt show it from the next frame, with the palette
-// loaded at the same time. The screen's lines are stretched to all 480
-// (320 x 200: 2 or 3 each, as DOS's 320 x 200 filled a 4:3 screen), columns
-// doubled (40..679 through VIDEO_HWIN) up to 360 wide, as in the Doom port.
+// loaded at the same time. The screen fills the 1280 x 720 picture: its
+// rows are spread over the 720 lines (320 x 240: 3 each), and its columns
+// are doubled by the line table's 2x lines, and doubled once more in the
+// copy when the screen is 320 wide or less (an 8 bpp line fetches up to
+// 768 bytes): 320 x 240 shows each pixel as 4 x 3, 640 x 360 as 2 x 2.
 //
 // Palette: Descent's 6-bit entries (plus gr_palette_gamma) as RGB565.
 // The fades step it once per vertical blank.
 //
-// m9b_screenshot() (0x1C on the UART, see m9b_input.c) dumps the screen
-// for tools/d1.py: "\nM9BSHOT\n", 256 RGB565 palette entries
-// (little-endian), then w * h pixels of the buffer on screen (w and h as
-// two 16-bit words first).
+// m9b_screenshot() (0x1C on the UART, see m9b_input.c) sends the screen
+// for ../core/tools/m9bctl.py shot (../core/runtime/shot.c).
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -27,14 +27,13 @@
 #include "palette.h"
 #include "u_mem.h"
 #include "m9b_map.h"
+#include "clock.h"   // CLOCK_HZ: ../../core/firmware
 
 #define VRAM          ((volatile uint32_t*)M9B_VRAM)
 #define VRAM_PALETTE  (VRAM + 512)   // 256 x RGB565, two per word
 #define VRAM_TABLE    (VRAM + 640)   // one entry per line
 #define VIDEO_CTRL    (*(volatile uint32_t*)M9B_CTRL)
 #define VIDEO_HWIN    (*(volatile uint32_t*)(M9B_CTRL + 0x18u))
-#define UART_DATA     (*(volatile uint32_t*)M9B_UART)
-#define UART_STATUS   (*(volatile uint32_t*)(M9B_UART + 0x4u))
 #define PSRAM_BASE    M9B_PSRAM_BASE
 #define LINE_BLANK    (0u << 22)
 #define LINE_8BPP     (2u << 22)
@@ -50,7 +49,9 @@ static volatile int shown = -1, pending = -1;
 static uint32_t pal_words[128];      // the palette in the hardware's format
 static volatile uint32_t pal_dirty;  // load it at the next vertical blank
 static volatile uint32_t vblanks;
-static uint16_t row_of[480];         // the screen row each of the 480 lines shows
+#define LINES 720
+static uint16_t row_of[LINES];       // the screen row each of the 720 lines shows
+static uint32_t disp_w;              // a display buffer's row: scr_w, or 2 scr_w when doubled
 
 uint32_t m9b_copy_cycles;   // gr_update's copy (the profile report)
 unsigned int m9b_ph[4];     // frame phases (game.c, profile builds)
@@ -85,11 +86,10 @@ void vblank_flip(void) {
     int p = pending;
     if (p < 0) return;
     const uint8_t *buf = disp[p];
-    // All 480 lines (the 43 blank lines leave about 1.3 ms before line 0
+    // All 720 lines (the 30 blank lines leave about 0.67 ms before line 0
     // is fetched), each showing screen row row_of[y] (set by gr_set_mode).
-    uint32_t x2 = scr_w <= 360u ? LINE_2X : 0u;
-    for (uint32_t y = 0; y < 480u; y++)
-        VRAM_TABLE[y] = line_8bpp((uintptr_t)&buf[row_of[y] * scr_w]) | x2;
+    for (uint32_t y = 0; y < LINES; y++)
+        VRAM_TABLE[y] = line_8bpp((uintptr_t)&buf[row_of[y] * disp_w]) | LINE_2X;
     shown = p;
     pending = -1;
 }
@@ -126,8 +126,19 @@ void gr_update(void) {
     extern uint32_t m9b_copy_cycles;
     uint32_t c0 = *(volatile uint32_t *)(M9B_TIMING + 0xCu);
 #endif
-    memcpy(disp[b], screen_buf, scr_w * scr_h);
-    cache_clean(disp[b], scr_w * scr_h);
+    if (disp_w == scr_w) {
+        memcpy(disp[b], screen_buf, scr_w * scr_h);
+    } else {   // each pixel twice: four in, two words out
+        const uint32_t *src = (const uint32_t *)screen_buf;
+        uint32_t *dst = (uint32_t *)disp[b];
+        for (uint32_t i = 0; i < scr_w * scr_h / 4u; i++) {
+            uint32_t v = src[i];
+            uint32_t lo = (v & 0xFFu) | (v & 0xFF00u) << 8, hi = (v >> 16 & 0xFFu) | (v >> 8 & 0xFF0000u);
+            dst[2u * i] = lo | lo << 8;
+            dst[2u * i + 1u] = hi | hi << 8;
+        }
+    }
+    cache_clean(disp[b], disp_w * scr_h);
 #ifdef M9B_PROFILE
     m9b_copy_cycles += *(volatile uint32_t *)(M9B_TIMING + 0xCu) - c0;
 #endif
@@ -141,10 +152,10 @@ void gr_update(void) {
     static uint32_t frames, t0, snd0, mis0, reports, cp0;
     uint32_t now = *(volatile uint32_t *)(M9B_TIMING + 0xCu);
     if (frames++ == 0) { t0 = now; snd0 = sound_cycles; mis0 = misaligned_traps; cp0 = m9b_copy_cycles; }
-    else if (now - t0 >= 5u * 36000000u) {
+    else if (now - t0 >= 5u * CLOCK_HZ) {
         uint32_t dt = now - t0;
         printf("%lu.%lu fps, sound %lu%%, frame copy %lu%%, %lu misaligned\n",
-               (unsigned long)((frames - 1) * 360000000ull / dt / 10), (unsigned long)((frames - 1) * 360000000ull / dt % 10),
+               (unsigned long)((frames - 1) * (10ull * CLOCK_HZ) / dt / 10), (unsigned long)((frames - 1) * (10ull * CLOCK_HZ) / dt % 10),
                (unsigned long)((uint64_t)(sound_cycles - snd0) * 100 / dt),
                (unsigned long)((uint64_t)(m9b_copy_cycles - cp0) * 100 / dt), (unsigned long)(misaligned_traps - mis0));
 #ifdef M9B_PERF
@@ -193,7 +204,7 @@ void gr_update(void) {
 int gr_set_mode(u_int32_t mode) {
     if (mode <= 0) return 0;
     uint32_t w = SM_W(mode), h = SM_H(mode);
-    if (w > 640u || h > 480u) Error("Can't set %dx%d video mode\n", (int)w, (int)h);
+    if (w > 640u || h > LINES || (w & 3u)) Error("Can't set %dx%d video mode\n", (int)w, (int)h);
     if (w != scr_w || h != scr_h) {
         uint32_t m = irq_off();
         pending = -1;
@@ -201,18 +212,20 @@ int gr_set_mode(u_int32_t mode) {
         irq_restore(m);
         free(screen_buf);
         for (int i = 0; i < NBUF; i++) free(disp[i]);
+        uint32_t dw = w <= 320u ? 2u * w : w;
         screen_buf = aligned_alloc(64, (w * h + 63u) & ~63u);
-        for (int i = 0; i < NBUF; i++) disp[i] = aligned_alloc(256, (w * h + 255u) & ~255u);
+        for (int i = 0; i < NBUF; i++) disp[i] = aligned_alloc(256, (dw * h + 255u) & ~255u);
         if (!screen_buf || !disp[NBUF - 1]) Error("No memory for a %dx%d screen\n", (int)w, (int)h);
         memset(screen_buf, 0, w * h);
         scr_w = w;
         scr_h = h;
-        for (uint32_t y = 0; y < 480u; y++) {
+        disp_w = dw;
+        for (uint32_t y = 0; y < LINES; y++) {
             VRAM_TABLE[y] = LINE_BLANK;
-            row_of[y] = (uint16_t)(y * h / 480u);
+            row_of[y] = (uint16_t)(y * h / LINES);
         }
-        uint32_t cols = w <= 360u ? 2u * w : w;
-        VIDEO_HWIN = (40u + cols) << 16 | 40u;
+        uint32_t cols = 2u * dw;   // centred in the 1280 columns
+        VIDEO_HWIN = (640u + cols / 2u) << 16 | (640u - cols / 2u);
         VIDEO_CTRL = 1;
     }
     memset(grd_curscreen, 0, sizeof(grs_screen));
@@ -324,22 +337,13 @@ void gr_palette_read(ubyte *pal) {
 // -------------------------------------------------------------------------
 // Screenshots over the UART
 // -------------------------------------------------------------------------
-static void uart_raw(uint8_t c) {
-    while (UART_STATUS & 1u) {
-    }
-    UART_DATA = c;
-}
+extern void m20_screenshot(uint32_t w, uint32_t h, const uint16_t *pal565,
+                           const uint8_t *pixels, uint32_t stride);   // ../core/runtime/shot.c
 
 void m9b_screenshot(void) {
-    static const char tag[] = "\nM9BSHOT\n";
-    for (const char *s = tag; *s; s++) uart_raw((uint8_t)*s);
-    uart_raw((uint8_t)scr_w); uart_raw((uint8_t)(scr_w >> 8));
-    uart_raw((uint8_t)scr_h); uart_raw((uint8_t)(scr_h >> 8));
-    for (uint32_t i = 0; i < 128u; i++) {
-        uint32_t w = pal_words[i];
-        uart_raw((uint8_t)w); uart_raw((uint8_t)(w >> 8));
-        uart_raw((uint8_t)(w >> 16)); uart_raw((uint8_t)(w >> 24));
-    }
     const uint8_t *px = shown >= 0 ? disp[shown] : screen_buf;
-    for (uint32_t i = 0; px && i < scr_w * scr_h; i++) uart_raw(px[i]);
+    if (!px) return;
+    // (a doubled display buffer: every other byte)
+    if (shown >= 0 && disp_w != scr_w) px = screen_buf;
+    m20_screenshot(scr_w, scr_h, (const uint16_t *)pal_words, px, scr_w);
 }

@@ -32,7 +32,7 @@ extern void m9b_screenshot(void);                                // m9b_video.c
 extern void m9b_digi_poll(void);                                 // m9b_digi.c
 
 // -------------------------------------------------------------------------
-// Timer: fix seconds since start-up (16.16), from the 36 MHz CLOCK_CNT.
+// Timer: fix seconds since start-up (16.16), from CLOCK_CNT (CLOCK_HZ).
 // -------------------------------------------------------------------------
 static uint32_t ms_now(void) {
     static uint32_t last, ms, frac;
