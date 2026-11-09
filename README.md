@@ -3,7 +3,7 @@
 Descent 1 as a program for the SoC in `../core`: D1X Rebirth 0.40 (2006),
 which is Parallax's Descent 1.5 source release with its assembly rewritten
 in C and a platform layer split out, built for the shareware data. It runs
-from PSRAM, uses picolibc, and reads the game data from the SD card
+from SDRAM, uses picolibc, and reads the game data from the SD card
 through the core firmware's SD driver and FatFs.
 
 **m20:** this is the m9b port (m9b-descent at `339b995`) moved to the m20:
@@ -64,9 +64,11 @@ The pilot's saved window size no longer overrides the build's screen
 (`main/playsave.c`): a pilot made at 320 x 240 kept a 640 x 360 build
 drawing a 320 x 240 view.
 
-**On the m9b:** it runs: pilots, menus, briefings, the levels, with sound
-effects and keyboard (and mouse) control, at about 10 fps in the first
-level (320 x 200, full cockpit). Music: the HMP songs, pre-rendered (Music).
+**Status:** it runs on the m20 board: pilots, menus, the levels, with the
+span engine, sound effects and keyboard (and mouse) control. Music: the
+HMP songs, pre-rendered (Music), if they're on the card. (On the m9b it ran
+at about 10 fps in the first level, 320 x 200 with the full cockpit; the
+Performance section below is that port's work, which the m20 keeps.)
 
 Start it from the boot screen's browser (`DESCENT.BIN` on the card), or
 with `../core/tools/run.py build/descent.bin`. The first start asks for a
@@ -120,36 +122,39 @@ plain C without later dependencies (PhysFS, OpenGL requirements, C++).
 
 ## Building and the SD card
 
-`make` builds `build/descent.bin` (about 700 KB). `make B=build-prof
-EXTRA="-DM9B_PROFILE -DPROF_SIZE=0x00100000u"` reports frames per second,
-sound time and emulated misaligned accesses every 5 s and the PC profile
-every 15 s (`../core/tools/prof.py ELF LOG`); add `-DM9B_PERF` with a
+`make` builds `build/descent.bin` (about 700 KB, 320 x 240); `make
+RES=640x360` builds `build-640x360/descent.bin` (`DESC640.BIN` on the
+card). `make PROFILE=1` (`build-prof/`, `build-640x360-prof/`) reports
+frames per second, the frame copy, the span engine's counters and emulated
+misaligned accesses every 5 s and the PC profile every 15 s
+(`../core/tools/prof.py ELF LOG`); add `EXTRA=-DM9B_PERF` with a
 `PERF_COUNTERS` bitstream for the L1 bus counters.
 
 The game data goes in `data/` (`data/README.md` says what goes there).
 The whole card, all the games with their data and music, is built in
-m9b-system, which has this repository as a submodule:
-`../sdcard/make_sdcard.sh` (see `../sdcard/README.md`) takes the data from
-here. The scripts below add or replace files on a card in the board,
+m20-system, which has this repository as a submodule:
+`../sdcard/make_sdcard.sh` takes the data from here. The scripts below add or replace files on a card in the board,
 through the serial port.
 
 The card needs `DESCENT/descent.hog` and `DESCENT/descent.pig` (the 1.4
 shareware: 2,339,773 and 5,092,871 bytes), and `DESCENT.BIN` in the root for
-the boot screen's browser. The pilot files and `descent.cfg` are written to
+the boot screen's browser (and `DESC640.BIN` for 640 x 360). The pilot files and `descent.cfg` are written to
 the root. `d1x.ini` in the root can add command-line options.
 
-There's no command line: `main()` (in `main/inferno.c`) uses `-320x200
--menu_gameres -automap_gameres -nocdaudio -nojoystick -tmap m9b`.
+There's no command line: `main()` (in `main/inferno.c`) uses the build's
+screen (`-320x240` or `-640x360`, from `RES`) and `-menu_gameres
+-automap_gameres -nocdaudio -nojoystick -tmap m9b`.
 
 ## Video
 
-The game draws into its 320 x 200 8 bpp screen; `gr_update()` copies it
-into one of three display buffers, cleans it from the data cache and has
-the vertical-blank interrupt show it (stretched to all 480 lines, 2 or 3
-per line of 320 x 200, the 4:3 DOS's 320 x 200 filled), loading the
-palette (6-bit entries plus the gamma setting, as RGB565) at the same
-time. Palette fades step once per vertical blank. Other modes are stretched
-the same way (columns doubled up to 360 wide).
+The game draws into its 8 bpp screen (320 x 240 or 640 x 360);
+`gr_update()` copies it into one of three display buffers, cleans it from
+the data cache and has the vertical-blank interrupt show it, its rows
+spread over the 720 lines and its columns doubled by the line table (and
+once more in the copy at 320 wide), loading the palette (6-bit entries
+plus the gamma setting, as RGB565) at the same time. Palette fades step
+once per vertical blank. Frames the span engine drew in are RGB565 instead,
+composed from the engine's pixels and the canvas (The span engine).
 
 `../core/tools/m9bctl.py shot OUT.png` takes a screenshot of the running
 game over the UART and `m9bctl.py keys ...` types keys.
