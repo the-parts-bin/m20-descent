@@ -43,7 +43,8 @@ texels) are moved to the nearest other colour as they're loaded; 254 and
 their overlays, RLE-expanded) are cleaned from the data cache and empty the
 engine's texel cache.
 
-Ctrl-E on the terminal switches the engine off and on. `make PROFILE=1`
+Ctrl-K on the terminal switches the engine off and on (as in the other
+ports). `make PROFILE=1`
 (`build-prof/`, `build-640x360-prof/`) prints the frame rate and the
 engine's counters every 5 s, the PC profile every 15 s.
 
@@ -78,7 +79,7 @@ pilot name and an input device.
 keys (arrows, Enter, Esc, printable characters), with Descent's controls
 (configurable in Options, Controls).
 
-**License:** the Parallax license (`d1x/license.txt`): free for
+**License:** the Parallax license (`LICENSE`, a copy of `d1x/license.txt`): free for
 non-commercial use. The shareware data is freely distributable and isn't in
 the repository (`tools/get_data.sh` fetches it).
 

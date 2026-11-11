@@ -221,7 +221,7 @@ static void poll_uart(void) {
         if (c == 27) { esc_state = 1; esc_time = now; }
         else if (c == 0x1Cu) m9b_screenshot();
 #ifdef M20_ENGINE
-        else if (c == 0x05u) {   // Ctrl-E: the span engine off and on (port/m20_engine.c)
+        else if (c == 0x0Bu) {   // Ctrl-K: the span engine off and on (port/m20_engine.c)
             extern int m20_engine_enable;
             m20_engine_enable = !m20_engine_enable;
             printf("span engine %s\n", m20_engine_enable ? "on" : "off");
