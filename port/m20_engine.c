@@ -44,7 +44,7 @@ extern int Window_clip_left, Window_clip_right;   /* texmap/ntmap.c */
 #define LIT_B        (2u << 30)
 #define CLOCK_CNT    (*(volatile uint32_t *)0x44000Cu)
 
-int m20_engine_enable = 1;  /* 'e' on the terminal */
+int m20_engine_enable = 1;  /* Ctrl-K switches it (m9b_input.c) */
 int m20_engine_on;          /* within the 3D view's render_frame (game.c) */
 int m20_engine_face_on;     /* the polygon being mapped is the engine's */
 int m20_engine_frame;       /* the engine drew in this frame */
