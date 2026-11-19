@@ -133,6 +133,13 @@ HOST_CFLAGS := -m32 -msse2 -mfpmath=sse -fno-pie -fno-builtin-strcpy -O2 -g -ffu
            -Wno-pointer-sign -Wno-char-subscripts -Wno-format -Wno-unused-function \
            -Wno-implicit-int -Wno-missing-braces -Wno-unused-label -Wno-address -MMD -MP $(EXTRA)
 HOST_WRAP := $(addprefix -Wl$(comma)--wrap=,main malloc calloc realloc free aligned_alloc strdup strcpy glob globfree usleep gettimeofday clock time)
+# The window (M20_WINDOW, tools/host/host.c) with SDL2 for i386 (libsdl2-dev:i386),
+# built in when pkg-config finds it; SDL=0 without, SDL=1 to insist. Only
+# host.o and the link use it.
+HOST_PKG = PKG_CONFIG_PATH=/usr/lib/i386-linux-gnu/pkgconfig pkg-config
+SDL ?= $(if $(shell $(HOST_PKG) --exists sdl2 && echo y),1,0)
+HOST_SDL_CFLAGS = $(if $(filter 1,$(SDL)),-DM20_SDL $(shell $(HOST_PKG) --cflags sdl2))
+HOST_SDL_LIBS = $(if $(filter 1,$(SDL)),$(shell $(HOST_PKG) --libs sdl2))
 
 host: $(HB)/descent-host
 
@@ -140,10 +147,11 @@ $(HB)/%.o: %.c Makefile | $(HB)
 	gcc $(HOST_CFLAGS) -c $< -o $@
 
 $(patsubst %.c,$(HB)/%.o,$(notdir $(HOST_PORT) $(CORE_FW)/span_emu.c tools/host/host.c)): HOST_CFLAGS += -std=gnu11 -D_GNU_SOURCE
+$(HB)/host.o: HOST_CFLAGS += $(HOST_SDL_CFLAGS)
 
 $(HB)/descent-host: $(HOST_OBJ) Makefile
-	@echo "link $@ (heap $(M20_HEAP))"
-	@gcc -m32 -no-pie -Wl,-Ttext-segment=0x800000 -Wl,--gc-sections $(HOST_OBJ) $(HOST_WRAP) -lm -o $@
+	@echo "link $@ (heap $(M20_HEAP), SDL=$(SDL))"
+	@gcc -m32 -no-pie -Wl,-Ttext-segment=0x800000 -Wl,--gc-sections $(HOST_OBJ) $(HOST_WRAP) -lm $(HOST_SDL_LIBS) -o $@
 	@size $@
 
 $(HB):

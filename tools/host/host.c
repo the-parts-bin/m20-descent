@@ -17,7 +17,8 @@
 // goes on 1 us at each read, and each frame (gr_update) takes at least
 // M20_FRAME_MS (default 50: 20 fps, about the board's). Each frame is shown
 // at once (vblank_flip), waiting for a vertical blank takes 1/60 s, and the
-// audio interrupt mixes the frame's audio halves (thrown away).
+// audio interrupt mixes the frame's audio halves (thrown away). With a
+// window (below) the clock is the real one and the sound plays.
 //
 // usage: descent-host DATADIR OUTDIR [SCRIPT]
 //   DATADIR holds descent.hog and descent.pig (the card's DESCENT/);
@@ -33,11 +34,26 @@
 //                     the terminal's keys (arrows as \e[A, Ctrl-R \x12
 //                     EDGE/rows, Ctrl-K \x0b the engine off/on)
 //     shot NAME       the picture shown now to OUTDIR/NAME.ppm
+//     sdlkey HID [MS] as key, but through the window's key handling (an
+//                     SDL key event pushed; plain key without a window)
 //     quit
 //   '#' starts a comment.
 // Environment: M20_FRAMES=N quits after frame N; M20_SHOTS=a,b,... saves
 // frames a, b, ... as fNNNNN.ppm; M20_FRAME_MS=n; M20_SHOT_FULL=1 saves the
 // whole 1280 x 720 picture instead of the game's resolution.
+//
+// The window (built in when SDL2 for i386 is there: make host SDL=1, the
+// default then): M20_WINDOW=1 opens it, M20_WINDOW=0 never; unset, it opens
+// when there's no SCRIPT, M20_FRAMES or M20_SHOTS (and the run stays
+// headless if it can't). It shows the whole 1280 x 720 picture (the line
+// table and palette, as the screenshots), scaled to the window, and the
+// keys are the USB keyboard's (SDL's scancodes are the HID usages, the
+// modifiers its modifier byte; 4 keys at once, as the hardware reports).
+// F12 saves the picture (OUTDIR/winNNNN.ppm), F11 is the terminal's Ctrl-K
+// (the span engine off/on) and Shift-F11 its Ctrl-R (EDGE or rows), on the
+// UART. The sound plays (M20_AUDIO=0: not). With a window the clock is the
+// real one (M20_CLOCK=virtual or real chooses), and each frame takes at
+// least M20_FRAME_MS (default 16 then: up to 60 fps, the video's rate).
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -54,6 +70,11 @@
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
+
+#ifdef M20_SDL
+#define SDL_MAIN_HANDLED
+#include <SDL.h>
+#endif
 
 #include "m9b_map.h"
 #include "clock.h"
@@ -350,7 +371,7 @@ static void screenshot(const char *name) {
 // -------------------------------------------------------------------------
 // Script
 // -------------------------------------------------------------------------
-enum { DOWN, UP, UART, SHOT, QUIT };
+enum { DOWN, UP, UART, SHOT, QUIT, SDLDOWN, SDLUP };
 typedef struct { unsigned when; int op, a; char *text; } step_t;
 typedef struct { step_t *v; int n, next; } queue_t;
 static queue_t by_frame, by_ms;
@@ -405,14 +426,15 @@ static void load_script(const char *path) {
         queue_t *q = !strcmp(end, "ms") ? &by_ms : !*end ? &by_frame : NULL;
         if (!q) { fprintf(stderr, "%s:%d: bad time '%s'\n", path, ln, when); exit(1); }
         step_t s = {t, 0, 0, NULL};
-        if (!strcmp(op, "key") || !strcmp(op, "down") || !strcmp(op, "up")) {
+        if (!strcmp(op, "key") || !strcmp(op, "down") || !strcmp(op, "up") || !strcmp(op, "sdlkey")) {
             unsigned rel = 100;
+            int sdl = !strcmp(op, "sdlkey");
             sscanf(rest, "%i %u", &s.a, &rel);
-            s.op = !strcmp(op, "up") ? UP : DOWN;
+            s.op = sdl ? SDLDOWN : !strcmp(op, "up") ? UP : DOWN;
             push(q, s);
-            if (!strcmp(op, "key")) {   // the release, MS later (ms) or MS/frame time later (frames)
+            if (!strcmp(op, "key") || sdl) {   // the release, MS later (ms) or MS/frame time later (frames)
                 step_t r = s;
-                r.op = UP;
+                r.op = sdl ? SDLUP : UP;
                 if (q == &by_ms) r.when = t + rel;
                 else r.when = t + (rel * CLOCK_PER_MS + frame_cycles - 1) / frame_cycles;
                 push(q, r);
@@ -434,21 +456,34 @@ static void load_script(const char *path) {
     fclose(f);
 }
 
+// The window's keys (HID usages, in the order pressed) and modifiers
+static uint8_t win_keys[8], win_mods;
+static unsigned nwin_keys;
+
 static void report_keys(void) {
-    USB(0, 0x04) = (uint32_t)held[0] << 8 | (uint32_t)held[1] << 16 | (uint32_t)held[2] << 24;
-    USB(0, 0x08) = held[3];
+    uint8_t k[4];   // the script's, then the window's in the free places
+    memcpy(k, held, 4);
+    for (unsigned w = 0, i = 0; w < nwin_keys && i < 4; i++)
+        if (!k[i]) k[i] = win_keys[w++];
+    USB(0, 0x04) = win_mods | (uint32_t)k[0] << 8 | (uint32_t)k[1] << 16 | (uint32_t)k[2] << 24;
+    USB(0, 0x08) = k[3];
     USB(0, 0x00) = 1u | ((USB(0, 0x00) >> 8) + 1u & 0xFFu) << 8;   // a keyboard, the next report
 }
 
 static void quit(void);
+static int window;
+static int window_push_key(int hid, int down);
 
 static void do_step(step_t *s) {
+    if ((s->op == SDLDOWN || s->op == SDLUP) && window_push_key(s->a, s->op == SDLDOWN)) return;
     switch (s->op) {
+    case SDLDOWN:   // (no window: as down and up)
     case DOWN:
         for (int i = 0; i < 4; i++) if (!held[i]) { held[i] = (uint8_t)s->a; break; }
         report_keys();
         break;
     case UP:
+    case SDLUP:
         for (int i = 0; i < 4; i++) if (held[i] == s->a) held[i] = 0;
         report_keys();
         break;
@@ -471,10 +506,196 @@ static void run_queue(queue_t *q, unsigned now) {
 }
 
 // -------------------------------------------------------------------------
+// The real clock (with a window): CLOCK_CNT the time since the start
+// -------------------------------------------------------------------------
+static int real_clock;
+static uint64_t real_t0;
+
+static uint64_t real_ticks(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * CLOCK_HZ + (uint64_t)ts.tv_nsec * CLOCK_PER_US / 1000u - real_t0;
+}
+
+static void window_idle(void);
+
+static void real_now(void) {
+    uint64_t t = real_ticks();
+    if (t > vclock) vclock = t;
+}
+
+static void sleep_until(uint64_t t) {   // (the window kept alive meanwhile)
+    for (;;) {
+        real_now();
+        window_idle();
+        if (vclock >= t) return;
+        uint64_t d = t - vclock;
+        if (d > 5u * CLOCK_PER_MS) d = 5u * CLOCK_PER_MS;
+        struct timespec ts = {0, (long)(d * 1000u / CLOCK_PER_US)};
+        nanosleep(&ts, NULL);
+    }
+}
+
+// -------------------------------------------------------------------------
+// The SDL window and sound
+// -------------------------------------------------------------------------
+static void uart_push(const char *s) {
+    for (; *s; s++) {
+        uart_q[uart_tail % sizeof(uart_q)] = (uint8_t)*s;
+        uart_tail++;
+    }
+}
+
+#ifdef M20_SDL
+static SDL_Window *win;
+static SDL_Renderer *ren;
+static SDL_Texture *tex;
+static uint32_t *win_pic;
+static uint64_t win_polled;
+static SDL_AudioDeviceID audio_dev;
+static unsigned win_shots;
+
+static void window_close(void) {
+    if (audio_dev) SDL_CloseAudioDevice(audio_dev);
+    SDL_Quit();
+}
+
+static int window_open(int audio) {
+    if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+        fprintf(stderr, "host: no window: %s\n", SDL_GetError());
+        SDL_Quit();   // (its SIGINT and SIGTERM handlers gone again)
+        return 0;
+    }
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
+    win = SDL_CreateWindow("Descent (m20 host)", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 720,
+                           SDL_WINDOW_RESIZABLE);
+    if (win) ren = SDL_CreateRenderer(win, -1, 0);
+    if (ren) tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING, 1280, 720);
+    if (!tex) {
+        fprintf(stderr, "host: no window: %s\n", SDL_GetError());
+        SDL_Quit();
+        return 0;
+    }
+    SDL_RenderSetLogicalSize(ren, 1280, 720);
+    extern void *__real_malloc(size_t n);
+    win_pic = __real_malloc(4u * 1280u * 720u);
+    memset(win_pic, 0, 4u * 1280u * 720u);
+    if (audio && SDL_InitSubSystem(SDL_INIT_AUDIO) == 0) {
+        SDL_AudioSpec want = {0}, have;
+        want.freq = 48000;
+        want.format = AUDIO_S16LSB;
+        want.channels = 2;
+        want.samples = 512;
+        audio_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+        if (audio_dev) SDL_PauseAudioDevice(audio_dev, 0);
+    }
+    if (audio && !audio_dev) fprintf(stderr, "host: no sound: %s\n", SDL_GetError());
+    atexit(window_close);
+    return 1;
+}
+
+// A half of the audio engine's (256 frames, 48 kHz 16-bit stereo) to the
+// sound device: 60 ms of silence first after running dry, none past 200 ms
+static void audio_half(int half) {
+    if (!audio_dev) return;
+    const void *p = (const void *)(uintptr_t)(M9B_PSRAM_BASE + REG(M9B_CTRL + 0x10u + 4u * (uint32_t)half));
+    uint32_t q = SDL_GetQueuedAudioSize(audio_dev);
+    if (q > 48000u * 4u / 5u) return;
+    if (q == 0) {
+        static const uint32_t silence[2880];
+        SDL_QueueAudio(audio_dev, silence, sizeof(silence));
+    }
+    SDL_QueueAudio(audio_dev, p, 256u * 4u);
+}
+
+static void win_key(int hid, int down) {
+    if (hid >= 0xE0 && hid <= 0xE7) {
+        uint8_t b = (uint8_t)(1u << (hid - 0xE0));
+        win_mods = down ? win_mods | b : win_mods & ~b;
+    } else {
+        unsigned i = 0;
+        while (i < nwin_keys && win_keys[i] != hid) i++;
+        if (down && i == nwin_keys && nwin_keys < sizeof(win_keys)) win_keys[nwin_keys++] = (uint8_t)hid;
+        if (!down && i < nwin_keys) {
+            memmove(win_keys + i, win_keys + i + 1, nwin_keys - i - 1);
+            nwin_keys--;
+        }
+    }
+    report_keys();
+}
+
+static void window_events(void) {
+    win_polled = vclock;
+    SDL_Event e;
+    while (SDL_PollEvent(&e)) {
+        if (e.type == SDL_QUIT) quit();
+        if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST && (nwin_keys || win_mods)) {
+            nwin_keys = 0;   // (nothing held while away)
+            win_mods = 0;
+            report_keys();
+        }
+        if (e.type != SDL_KEYDOWN && e.type != SDL_KEYUP) continue;
+        int down = e.type == SDL_KEYDOWN, sc = e.key.keysym.scancode;
+        if (down && e.key.repeat) continue;   // (the game repeats keys itself)
+        if (sc == SDL_SCANCODE_F12) {
+            if (down) {
+                char name[32];
+                snprintf(name, sizeof(name), "win%04u", win_shots++);
+                screenshot(name);
+            }
+        } else if (sc == SDL_SCANCODE_F11) {
+            if (down) uart_push(e.key.keysym.mod & KMOD_SHIFT ? "\x12" : "\x0b");
+        } else if (sc >= 4 && sc <= 0xE7)
+            win_key(sc, down);
+    }
+}
+
+static void window_present(void) {
+    picture(win_pic);
+    SDL_UpdateTexture(tex, NULL, win_pic, 1280 * 4);
+    SDL_RenderClear(ren);
+    SDL_RenderCopy(ren, tex, NULL, NULL);
+    SDL_RenderPresent(ren);
+    window_events();
+}
+
+static void window_idle(void) {
+    if (window && vclock - win_polled >= 5u * CLOCK_PER_MS) window_events();
+}
+
+static int window_push_key(int hid, int down) {
+    if (!window) return 0;
+    SDL_Event e;
+    memset(&e, 0, sizeof(e));
+    e.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+    e.key.state = down ? SDL_PRESSED : SDL_RELEASED;
+    e.key.keysym.scancode = (SDL_Scancode)hid;
+    e.key.keysym.sym = SDL_GetKeyFromScancode((SDL_Scancode)hid);
+    SDL_PushEvent(&e);
+    window_events();   // (now, as the script's other keys)
+    return 1;
+}
+#else
+static int window_open(int audio) {
+    (void)audio;
+    fprintf(stderr, "host: built without SDL (make host SDL=1, with SDL2 for i386): no window\n");
+    return 0;
+}
+static void audio_half(int half) { (void)half; }
+static void window_present(void) {}
+static void window_idle(void) {}
+static int window_push_key(int hid, int down) { (void)hid; (void)down; return 0; }
+#endif
+
+// -------------------------------------------------------------------------
 // The hardware's side
 // -------------------------------------------------------------------------
 uint32_t m20_host_clock(void) {
-    vclock += CLOCK_PER_US;
+    if (real_clock) {
+        real_now();
+        window_idle();
+    } else
+        vclock += CLOCK_PER_US;
     if (by_ms.next < by_ms.n) run_queue(&by_ms, vms());
     return (uint32_t)vclock;
 }
@@ -489,22 +710,38 @@ uint32_t m20_host_uart_rx(void) {
 }
 
 void m20_host_vblank(void) {
-    vclock += CLOCK_HZ / 60u;
+    if (real_clock) sleep_until((vclock / (CLOCK_HZ / 60u) + 1u) * (CLOCK_HZ / 60u));
+    else vclock += CLOCK_HZ / 60u;
     vblank_flip();
+    if (window) window_present();
 }
 
 void m20_host_frame(void) {
     frame_no++;
-    next_frame += frame_cycles;
-    if (vclock < next_frame) vclock = next_frame;
-    else next_frame = vclock;
+    if (real_clock) {
+        real_now();
+        next_frame += frame_cycles;
+        if (vclock < next_frame) sleep_until(next_frame);
+        else next_frame = vclock;
+    } else {
+        next_frame += frame_cycles;
+        if (vclock < next_frame) vclock = next_frame;
+        else next_frame = vclock;
+    }
     vblank_flip();
-    // the audio interrupts of the frame's time (256 frames at 48 kHz each)
+    if (window) window_present();
+    // the audio interrupts of the frame's time (256 frames at 48 kHz each;
+    // with the real clock exactly 48 kHz, a late start skipped)
     static int half;
+    uint64_t period = real_clock ? (uint64_t)CLOCK_HZ * 256u / 48000u : CLOCK_HZ / 187u;
     if (!next_audio) next_audio = vclock;
-    while (next_audio + CLOCK_HZ / 187u <= vclock) {
-        next_audio += CLOCK_HZ / 187u;
-        if (AUDIO_CTRL) sound_irq(half ? 4u : 2u);
+    if (real_clock && next_audio + 16u * period < vclock) next_audio = vclock - 4u * period;
+    while (next_audio + period <= vclock) {
+        next_audio += period;
+        if (AUDIO_CTRL) {
+            sound_irq(half ? 4u : 2u);
+            if (window) audio_half(half);
+        }
         half ^= 1;
     }
     run_queue(&by_ms, vms());
@@ -543,7 +780,7 @@ void m20_screenshot16(uint32_t w, uint32_t h, const uint16_t *pixels, uint32_t s
 extern int __real_main(int argc, char **argv);
 int __wrap_main(int argc, char **argv) {
     if (argc < 3 || argc > 4) {
-        fprintf(stderr, "usage: %s DATADIR OUTDIR [SCRIPT]\n", argv[0]);
+        fprintf(stderr, "usage: %s DATADIR OUTDIR [SCRIPT]  (M20_WINDOW=1: a window, see tools/host/host.c)\n", argv[0]);
         return 1;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -574,6 +811,21 @@ int __wrap_main(int argc, char **argv) {
     out_dir = realpath(argv[2], NULL);
     if (!out_dir) { perror(argv[2]); return 1; }
     if (argc == 4) load_script(argv[3]);
+    // the window: M20_WINDOW=1, or unset without a script, M20_FRAMES or M20_SHOTS
+    int want = (e = getenv("M20_WINDOW")) ? atoi(e) : -1;
+    if (want < 0) want = argc == 3 && !max_frames && !nshot_frames ? 2 : 0;   // (2: if it can)
+    if (want) {
+        window = window_open(!(e = getenv("M20_AUDIO")) || atoi(e));
+        if (!window && want == 1) return 1;
+    }
+    real_clock = window;
+    if ((e = getenv("M20_CLOCK"))) real_clock = !strcmp(e, "real");
+    if (real_clock) {
+        real_t0 = 0;
+        real_t0 = real_ticks();
+        if (!getenv("M20_FRAME_MS")) frame_cycles = 16u * CLOCK_PER_MS;
+    }
+    if (window) printf("[host] window, %s clock\n", real_clock ? "real" : "virtual");
     char link[1200];
     snprintf(link, sizeof(link), "%s/DESCENT", out_dir);
     struct stat st;
@@ -601,8 +853,10 @@ char *strlwr(char *s) {
 }
 
 // Time as the board has it (port/m9b_posix.c: from CLOCK_CNT), virtual here
+// (or the real clock's)
 int __wrap_usleep(useconds_t us) {
-    vclock += (uint64_t)us * CLOCK_PER_US;
+    if (real_clock) sleep_until(vclock + (uint64_t)us * CLOCK_PER_US);
+    else vclock += (uint64_t)us * CLOCK_PER_US;
     if (by_ms.next < by_ms.n) run_queue(&by_ms, vms());
     return 0;
 }

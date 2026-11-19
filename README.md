@@ -203,7 +203,54 @@ screenshots; with a first line `1 uart \x12` (rows) the pictures are the
 same as with EDGE, to the pixel. At exit the harness prints the heap's
 peak and the engine model's counters (`span_emu_stats`). `make host
 HB=build-host-chk EXTRA=-DM20_CHECK` reports CPU drawing outside the boxes.
-Sound is mixed and thrown away; there's no window.
+Without a window the sound is mixed and thrown away.
+
+### Playing it in a window
+
+With SDL2 for 32-bit x86 (`sudo apt install libsdl2-dev:i386`), `make
+host` builds the window in: the Makefile asks `pkg-config` with
+`PKG_CONFIG_PATH=/usr/lib/i386-linux-gnu/pkgconfig`, as Quake's does, and
+the link line says `SDL=1`; `make host SDL=0` leaves it out (headless
+only, as before). Only `host.o` and the link use SDL; the board build
+doesn't change.
+
+    build-host-640x360/descent-host data /tmp/descent-out          # a window (no SCRIPT)
+    M20_WINDOW=1 build-host/descent-host data OUTDIR [SCRIPT]       # a window, also with a script
+
+The window opens with `M20_WINDOW=1`, or by default when there's no
+`SCRIPT`, `M20_FRAMES` or `M20_SHOTS` (if SDL can't open one then, the
+run goes on headless; with `M20_WINDOW=1` it stops). `M20_WINDOW=0` never
+opens it. It shows the whole 1280 x 720 picture, made from the line table
+and palette as the screenshots are, scaled to the window (resizable, the
+aspect kept), after each frame and each wait for a vertical blank. With
+the window the clock is the real one, so the game runs at its real speed,
+each frame at least `M20_FRAME_MS` (16 then: up to 60 frames a second);
+`M20_CLOCK=virtual` keeps the virtual clock (a script's pictures are then
+the same as headless), `M20_CLOCK=real` gives the real one without a
+window. The sound plays (48 kHz stereo, what the audio engine would play;
+`M20_AUDIO=0` without). Closing the window (or Ctrl-C) ends the run with
+the usual exit report.
+
+Keys: the window's keys are the USB keyboard's (port 0), so the game
+sees what a keyboard on the board gives it: SDL's scancodes are the HID
+usages, pressed and released, the modifiers (Ctrl, Shift, Alt, GUI, left
+and right) in the report's modifier byte, at most 4 other keys at once
+(the hardware's report; a fifth waits for one to be released). Repeats
+are left to the game. Descent's own keys then work as on the board
+(by default the arrows and the keypad to turn, A/Z forward and back,
+Ctrl to fire, Space the missiles, Alt with the arrows to slide, Q/E to
+bank, Esc for the menu, F1 help, F2 the options; the rest in its key
+settings). The harness keeps three:
+
+| Key | |
+|---|---|
+| F12 | the picture to `OUTDIR/winNNNN.ppm` (the game's resolution; `M20_SHOT_FULL=1` 1280 x 720) |
+| F11 | the terminal's Ctrl-K on the UART: the span engine off and on |
+| Shift-F11 | the terminal's Ctrl-R: the engine's rows from EDGE or the mapper |
+
+Leaving the window releases the keys held. The script op `sdlkey HID
+[MS]` presses a key through the window's key handling (an SDL event
+pushed), for tests; without a window it is `key`.
 
 ## Video
 
