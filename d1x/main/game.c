@@ -1906,12 +1906,21 @@ void game_do_render_frame(void)
 	// not under the cockpit's mask
 	{
 		extern int m20_engine_on;
-		m20_engine_on = !( !Game_double_buffer && (Cockpit_mode == CM_FULL_COCKPIT || Cockpit_mode == CM_REAR_VIEW) );
+		extern int m20_engine_begin(void);
+		m20_engine_on = !( !Game_double_buffer && (Cockpit_mode == CM_FULL_COCKPIT || Cockpit_mode == CM_REAR_VIEW) ) &&
+		                m20_engine_begin();
 	}
 #endif
 	render_frame(0);
 #ifdef M20_ENGINE
-	{ extern int m20_engine_on; m20_engine_on = 0; }
+	{
+		extern int m20_engine_on;
+#ifdef M20_CHECK
+		extern void m20_engine_render_end(void);
+		if (m20_engine_on) m20_engine_render_end();
+#endif
+		m20_engine_on = 0;
+	}
 #endif
 #ifdef M9B
 	{ extern void m9b_mask_clear(void); m9b_mask_clear(); }

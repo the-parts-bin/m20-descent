@@ -1828,6 +1828,12 @@ void render_frame(fix eye_offset)
 	if (Clear_window == 1) {
 		if (Clear_window_color == -1)
 			Clear_window_color = BM_XRGB(0, 0, 0);	//BM_XRGB(31, 15, 7);
+#ifdef M20_ENGINE
+		{	// m20: the CPU draws in the view: its box, for the span engine (port/m20_engine.c)
+			extern void m20_cpu_drew(fix x0, fix y0, fix x1, fix y1);
+			m20_cpu_drew(0, 0, i2f(grd_curcanv->cv_bitmap.bm_w-1), i2f(grd_curcanv->cv_bitmap.bm_h-1));
+		}
+#endif
 		gr_clear_canvas(Clear_window_color);
 	}
 
@@ -2183,8 +2189,15 @@ void render_mine(int start_seg_num,fix eye_offset)
 						Int3();
 					} else
 					#endif
+					{
+#ifdef M20_ENGINE
+						// m20: the CPU draws in the view: its box, for the span engine (port/m20_engine.c)
+						extern void m20_cpu_drew(fix x0, fix y0, fix x1, fix y1);
+						m20_cpu_drew(i2f(render_windows[i].left), i2f(render_windows[i].top), i2f(render_windows[i].right), i2f(render_windows[i].bot));
+#endif
 						//NOTE LINK TO ABOVE!
 						gr_rect(render_windows[i].left, render_windows[i].top, render_windows[i].right, render_windows[i].bot);
+					}
 				}
 			}
 		}

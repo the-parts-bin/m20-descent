@@ -107,6 +107,26 @@ void m9b_scanline(void (*fn)(void))
 	int y = fx_y, xl, xr, i, n;
 	fix u, v, z, l;
 
+#ifdef M20_ENGINE
+	/* m20: a row the mappers start at x = -1 (f2i of a left edge just
+	 * under 0: ntmap.c keeps that off row 0 only) or end at the canvas's
+	 * width (the flat filler, a right edge of exactly w) writes a pixel of
+	 * the row before or after, at the other edge: outside the span engine's
+	 * boxes (port/m20_engine.c), so drawn over its polygons. Cut to the
+	 * canvas. */
+	if (fx_xleft < 0 || fx_xright >= grd_curcanv->cv_bitmap.bm_w) {
+		int k = fx_xleft < 0 ? -fx_xleft : 0;
+		xl = fx_xleft; xr = fx_xright;
+		u = fx_u; v = fx_v; z = fx_z; l = fx_l;
+		fx_xleft += k;
+		if (fx_xright >= grd_curcanv->cv_bitmap.bm_w) fx_xright = grd_curcanv->cv_bitmap.bm_w - 1;
+		fx_u += fx_du_dx * k; fx_v += fx_dv_dx * k; fx_z += fx_dz_dx * k; fx_l += fx_dl_dx * k;
+		if (fx_xleft <= fx_xright) m9b_scanline(fn);
+		fx_xleft = xl; fx_xright = xr;
+		fx_u = u; fx_v = v; fx_z = z; fx_l = l;
+		return;
+	}
+#endif
 	if (!mask_active || y < 0 || y >= mask.h) {
 		fn();
 		return;

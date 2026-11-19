@@ -72,7 +72,7 @@ SRC      := $(GAME_SRC) $(PORT_SRC) $(FW_SRC)
 OBJ      = $(patsubst %.c,$(B)/%.o,$(notdir $(SRC))) $(patsubst %.S,$(B)/%.o,$(notdir $(PORT_ASM)))
 
 vpath %.c $(D)/main $(D)/2d $(D)/3d $(D)/maths $(D)/texmap $(D)/cfile $(D)/mem $(D)/iff $(D)/misc \
-          port $(CORE_RT) $(CORE_FW) $(CORE_FW)/fatfs
+          port $(CORE_RT) $(CORE_FW) $(CORE_FW)/fatfs tools/host
 vpath %.S $(CORE_RT)
 
 CFLAGS += -MMD -MP
@@ -105,7 +105,53 @@ $(B):
 
 -include $(OBJ:.o=.d)
 
+# -------------------------------------------------------------------------
+# make host (RES=...): the test harness (tools/host/host.c, see README.md),
+# 32-bit x86 Linux (gcc-multilib): the same game and port sources (but
+# m9b_posix.c; the C library's files in place of FatFs), the span engine's
+# C model (../core/firmware/span_emu.c), into build-host[-WxH]/. Linked at
+# 0x800000 with a heap the board's size (from the board build's
+# __heap_start when it has been built), so what the engine reads and
+# writes is in the board's SDRAM window.
+# -------------------------------------------------------------------------
+ifeq ($(RES),320x240)
+HB ?= build-host
+else
+HB ?= build-host-$(RES)
+endif
+comma := ,
+BOARD_ELF = $(B)/descent.elf
+M20_HEAP ?= $(if $(wildcard $(BOARD_ELF)),$(shell printf '0x%x' $$(( 0xFE0000 - 0x$$($(CROSS)nm $(BOARD_ELF) | awk '$$3 == "__heap_start" { print $$1 }') ))),0x540000)
+HOST_PORT := $(filter-out port/m9b_posix.c,$(wildcard port/*.c))
+HOST_SRC  := $(GAME_SRC) $(HOST_PORT) $(CORE_FW)/span_emu.c tools/host/host.c
+HOST_OBJ  = $(patsubst %.c,$(HB)/%.o,$(notdir $(HOST_SRC)))
+HOST_CFLAGS := -m32 -msse2 -mfpmath=sse -fno-pie -fno-builtin-strcpy -O2 -g -ffunction-sections -fdata-sections -std=gnu89 -funsigned-char -fcommon -fno-strict-aliasing \
+           -DM9B -DM20 -DM20_ENGINE -DM20_HOST -DM20_SCREEN=\"-$(RES)\" -DNO_ASM -D__LINUX__ -DSHAREWARE -DNMONO -DRELEASE -DNDEBUG \
+           -DD1XMAJOR=\"0\" -DD1XMINOR=\"40\" -DDESCENT_DATA_PATH=\"DESCENT/\" -DM20_HEAP=$(M20_HEAP)u \
+           -Iport -I$(D)/include -I$(D)/main -I$(D)/texmap -I$(CORE_FW) \
+           -Wall -Wno-unused-but-set-variable -Wno-unused-variable -Wno-parentheses \
+           -Wno-pointer-sign -Wno-char-subscripts -Wno-format -Wno-unused-function \
+           -Wno-implicit-int -Wno-missing-braces -Wno-unused-label -Wno-address -MMD -MP $(EXTRA)
+HOST_WRAP := $(addprefix -Wl$(comma)--wrap=,main malloc calloc realloc free aligned_alloc strdup strcpy glob globfree usleep gettimeofday clock time)
+
+host: $(HB)/descent-host
+
+$(HB)/%.o: %.c Makefile | $(HB)
+	gcc $(HOST_CFLAGS) -c $< -o $@
+
+$(patsubst %.c,$(HB)/%.o,$(notdir $(HOST_PORT) $(CORE_FW)/span_emu.c tools/host/host.c)): HOST_CFLAGS += -std=gnu11 -D_GNU_SOURCE
+
+$(HB)/descent-host: $(HOST_OBJ) Makefile
+	@echo "link $@ (heap $(M20_HEAP))"
+	@gcc -m32 -no-pie -Wl,-Ttext-segment=0x800000 -Wl,--gc-sections $(HOST_OBJ) $(HOST_WRAP) -lm -o $@
+	@size $@
+
+$(HB):
+	mkdir -p $(HB)
+
+-include $(HOST_OBJ:.o=.d)
+
 clean:
 	rm -rf build build-*
 
-.PHONY: all clean
+.PHONY: all host clean

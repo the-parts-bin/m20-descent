@@ -47,6 +47,9 @@ static char rcsid[] = "$Id: rod.c,v 1.1.1.1 2006/03/17 19:39:03 zicodxx Exp $";
 #include "3d.h"
 #include "globvars.h"
 #include "fix.h"
+#ifdef M20_ENGINE	// m20: the box the CPU draws into in the view, for the span engine (port/m20_engine.c)
+extern void m20_cpu_drew(fix x0, fix y0, fix x1, fix y1);
+#endif
 
 grs_point blob_vertices[4];
 g3s_point rod_points[4];
@@ -184,6 +187,9 @@ bool g3_draw_bitmap(vms_vector *pos,fix width,fix height,grs_bitmap *bm)
 	blob_vertices[1].x = blob_vertices[2].x = pnt.p3_sx + w;
 	blob_vertices[2].y = pnt.p3_sy + h;
 
+#ifdef M20_ENGINE
+	m20_cpu_drew(pnt.p3_sx - w, pnt.p3_sy - h, pnt.p3_sx + w, pnt.p3_sy + h);
+#endif
 	scale_bitmap(bm,blob_vertices);
 
 	return 0;

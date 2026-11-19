@@ -28,6 +28,7 @@
 #include "u_mem.h"
 #include "m9b_map.h"
 #include "clock.h"   // CLOCK_HZ: ../../core/firmware
+#include "m20_hw.h"  // the cache and interrupt instructions (none in the host harness)
 
 #define VRAM          ((volatile uint32_t*)M9B_VRAM)
 #define VRAM_PALETTE  (VRAM + 512)   // 256 x RGB565, two per word
@@ -56,7 +57,8 @@ static uint32_t disp_w;              // a display buffer's row: scr_w, or 2 scr_
 
 #ifdef M20_ENGINE
 // The span engine's frames (port/m20_engine.c): RGB565, the engine's
-// polygons with the canvas's other pixels written over them (compose()).
+// polygons with the canvas's other pixels written over them (compose(); what
+// the CPU drew under an engine polygon is already there, m20_engine.c).
 // A frame without the engine's polygons is shown 8 bpp as before, unless the
 // canvas still has its holes (a menu over the game): then it's composed over
 // the last engine frame ("world").
@@ -69,14 +71,19 @@ static int world = -1;               // where the last engine frame is: a displa
 static int has_holes;                // the canvas has holes: compose it
 static int eng_b = -1;               // the display buffer the engine draws into (640 wide)
 static int view_x, view_y, view_w, view_h;   // the 3D view (m20_video_view)
+static int view_holes;               // the last frame was the engine's with this view: its canvas all holes
 
-void m20_video_view(int x, int y, int w, int h) {
+int m20_video_view(int x, int y, int w, int h) {
+    int same = x == view_x && y == view_y && w == view_w && h == view_h;
     view_x = x; view_y = y; view_w = w; view_h = h;
+    return same && view_holes;
 }
+
+const uint16_t *m20_video_pal565(void) { return pal565; }
 
 static void cache_flush(const void *p, uint32_t len) {
     for (uintptr_t a = (uintptr_t)p & ~63u; a < (uintptr_t)p + len; a += 64u)
-        asm volatile("cbo.flush (%0)" :: "r"(a) : "memory");
+        CBO_FLUSH(a);
 }
 #endif
 
@@ -95,17 +102,17 @@ static uint32_t line_16bpp(uintptr_t addr) {
 
 static uint32_t irq_off(void) {
     uint32_t m;
-    asm volatile("csrrci %0, mstatus, 8" : "=r"(m));
+    IRQ_OFF(m);
     return m & 8u;
 }
 
 static void irq_restore(uint32_t m) {
-    if (m) asm volatile("csrsi mstatus, 8");
+    if (m) IRQ_ON();
 }
 
 static void cache_clean(const void *p, uint32_t len) {
     for (uintptr_t a = (uintptr_t)p & ~63u; a < (uintptr_t)p + len; a += 64u)
-        asm volatile("cbo.clean (%0)" :: "r"(a) : "memory");
+        CBO_CLEAN(a);
 }
 
 // From the trap handler (../../core/runtime/trap.c) on each vertical blank.
@@ -135,6 +142,9 @@ void vblank_flip(void) {
 static void wait_vblank(void) {
     uint32_t v = vblanks;
     while (vblanks == v) {
+#ifdef M20_HOST
+        m20_host_vblank();
+#endif
     }
 }
 
@@ -197,11 +207,10 @@ static void compose(int b, int engine) {
     uint32_t n = scr_w * scr_h, holes = 0;
     // An engine frame's 3D view goes back to holes as it's read (the view is
     // drawn whole every frame; menus and the status bar's gauges aren't),
-    // so that the engine's spans mostly find holes (m20_engine_span)
+    // as the next engine frame starts it (m20_engine_begin)
     uint32_t vx0 = 0, vx1 = 0, vy0 = 0, vy1 = 0;
     if (engine) {
-        vx0 = (uint32_t)view_x & ~3u; vx1 = (uint32_t)(view_x + view_w) & ~3u;   // (whole words inside)
-        if ((uint32_t)view_x & 3u) vx0 += 4u;
+        vx0 = (uint32_t)view_x; vx1 = (uint32_t)(view_x + view_w);
         vy0 = (uint32_t)view_y; vy1 = (uint32_t)(view_y + view_h);
     }
     if (disp_w == scr_w) {
@@ -226,18 +235,22 @@ static void compose(int b, int engine) {
                 uint16_t *d = drow + x;
                 uintptr_t l = (uintptr_t)d & ~(uintptr_t)63;
                 if (l != line) {
-                    if (line) asm volatile("cbo.flush (%0)" :: "r"(line) : "memory");
+                    if (line) CBO_FLUSH(line);
                     line = l;
                 }
-                if (in_rows && x >= vx0 && x < vx1) *s4 = 0xFFFFFFFFu;
+                int reset = in_rows && x + 4u > vx0 && x < vx1;
+                if (reset && x >= vx0 && x + 4u <= vx1) { *s4 = 0xFFFFFFFFu; reset = 0; }
                 for (uint32_t k = 0; k < 4u; k++, v >>= 8) {
                     uint32_t c = v & 0xFFu;
                     if (c == M20_HOLE) holes++;
-                    else d[k] = pal565[c];
+                    else {
+                        d[k] = pal565[c];
+                        if (reset && x + k >= vx0 && x + k < vx1) src[y * scr_w + x + k] = M20_HOLE;   // (the view's edge columns)
+                    }
                 }
             }
         }
-        if (line) asm volatile("cbo.flush (%0)" :: "r"(line) : "memory");
+        if (line) CBO_FLUSH(line);
         if (copied) cache_flush(dst, 2u * n);
         world = b;
     } else {   // doubled: every pixel, from scratch16 where there's a hole
@@ -262,6 +275,7 @@ static void compose(int b, int engine) {
     }
     disp_fmt[b] = 1;
     has_holes = holes != 0;
+    view_holes = engine;
 }
 #endif
 
@@ -283,6 +297,7 @@ void gr_update(void) {
         compose(b, 0);
     } else {
     disp_fmt[b] = 0;
+    view_holes = 0;
 #endif
     if (disp_w == scr_w) {
         memcpy(disp[b], screen_buf, scr_w * scr_h);
@@ -308,6 +323,9 @@ void gr_update(void) {
     uint32_t m = irq_off();
     pending = b;
     irq_restore(m);
+#ifdef M20_HOST
+    m20_host_frame();
+#endif
 #ifdef M9B_PROFILE
     // Every 5 s: frames, sound time, misaligned accesses emulated; every
     // 15 s the PC samples (../../core/runtime/trap.c).
@@ -356,11 +374,15 @@ void gr_update(void) {
                 volatile uint32_t *sp = (volatile uint32_t *)0x490000u;
                 static uint32_t p0, mi0, b0;
                 uint32_t pp = sp[21], mi = sp[22], bb = sp[23];
-                printf("  engine %s: %u polygons, %u spans, %u pixels, %u misses, busy %u%%, CPU waits %u%%\n",
-                       m20_engine_enable ? "on" : "off", m20_engine_faces, m20_engine_spans, pp - p0, mi - mi0,
+                printf("  engine %s: %u polygons, %u EDGE, %u spans (rows: %s), %u pixels, %u misses, busy %u%%, CPU waits %u%%\n",
+                       m20_engine_enable ? "on" : "off", m20_engine_faces, m20_engine_edges, m20_engine_spans,
+                       m20_engine_rows ? "the mapper's" : "EDGE", pp - p0, mi - mi0,
                        (unsigned)((uint64_t)(bb - b0) * 100 / dt), (unsigned)((uint64_t)m20_engine_wait_cycles * 100 / dt));
+                printf("  CPU drawing composed under engine polygons: %u times, %u pixels, %u%% (with the waits)\n",
+                       m20_flushes, m20_flush_px, (unsigned)((uint64_t)m20_flush_cycles * 100 / dt));
                 p0 = pp; mi0 = mi; b0 = bb;
-                m20_engine_faces = m20_engine_spans = m20_engine_wait_cycles = 0;
+                m20_engine_faces = m20_engine_spans = m20_engine_edges = m20_engine_wait_cycles = 0;
+                m20_flushes = m20_flush_px = m20_flush_cycles = 0;
             }
 #endif
         }
@@ -394,6 +416,7 @@ int gr_set_mode(u_int32_t mode) {
         scratch16 = NULL;
         world = -1;
         has_holes = 0;
+        view_holes = 0;
         for (int i = 0; i < NBUF; i++) { disp[i] = aligned_alloc(256, (2u * dw * h + 255u) & ~255u); disp_fmt[i] = 0; }
 #else
         for (int i = 0; i < NBUF; i++) disp[i] = aligned_alloc(256, (dw * h + 255u) & ~255u);

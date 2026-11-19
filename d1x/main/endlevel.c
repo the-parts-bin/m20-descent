@@ -1078,6 +1078,12 @@ void render_external_scene(fix eye_offset)
 	g3_set_view_matrix(&Viewer->pos,&Viewer->orient,Render_zoom);
 
 	//g3_draw_horizon(BM_XRGB(0,0,0),BM_XRGB(16,16,16));		//,-1);
+#ifdef M20_ENGINE
+	{	// m20: the CPU draws all the view (the clear, the stars): its box, for the span engine (port/m20_engine.c)
+		extern void m20_cpu_drew(fix x0, fix y0, fix x1, fix y1);
+		m20_cpu_drew(0, 0, i2f(grd_curcanv->cv_bitmap.bm_w-1), i2f(grd_curcanv->cv_bitmap.bm_h-1));
+	}
+#endif
 	gr_clear_canvas(BM_XRGB(0,0,0));
 
 	g3_start_instance_matrix(&vmd_zero_vector,&surface_orient);

@@ -1131,15 +1131,18 @@ void draw_tmap(grs_bitmap *bp,int nverts,g3s_point **vertbuf)
 	Lighting_enabled = Lighting_on;
 
 #ifdef M20_ENGINE
-	// m20: the span engine's, if it takes it; the edge walk below (always
-	// the perspective one) sends it the scanlines
+	// m20: the span engine's, if it takes it (its rows sent as EDGE
+	// commands; with Ctrl-R, the tests', the edge walk below sends them,
+	// always the perspective one); else the CPU's, in a box of the view
 	if (m20_engine_face(bp, nverts, vertbuf, Lighting_on)) {
 		Lighting_enabled = Lighting_on;
-		ntexture_map_lighted(bp, &Tmap1);
+		if (m20_engine_face_on)
+			ntexture_map_lighted(bp, &Tmap1);
 		m20_engine_face_on = 0;
 		Lighting_on = lighting_on_save;
 		return;
 	}
+	m20_cpu_drew_points(nverts, vertbuf);
 #endif
 
 	// Now, call my texture mapper.

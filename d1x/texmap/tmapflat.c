@@ -304,6 +304,12 @@ void draw_tmap_flat(grs_bitmap *bp,int nverts,g3s_point **vertbuf)
 		points[i].y = vertbuf[i]->p3_sy;
 	}
 
+#ifdef M20_ENGINE
+	{	// m20: the CPU draws in the view: its box, for the span engine (port/m20_engine.c)
+		extern void m20_cpu_drew_xy(int n, const fix *xy);
+		m20_cpu_drew_xy(nverts, (const fix *) points);
+	}
+#endif
 	gr_upoly_tmap(nverts,(int *) points);
 
 }

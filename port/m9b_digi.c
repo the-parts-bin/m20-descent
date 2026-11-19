@@ -23,6 +23,7 @@
 #include "kconfig.h"
 #include "altsound.h"
 #include "m9b_map.h"
+#include "m20_hw.h" /* the cache and interrupt instructions (none in the host harness) */
 
 #define MAX_SOUND_SLOTS 32
 #define MIN_VOLUME 10
@@ -126,7 +127,7 @@ static void audio_cache_clean(const void *p, unsigned int len)
 {
  unsigned int a;
  for (a = (unsigned int)p & ~63u; a < (unsigned int)p + len; a += 64u)
-  asm volatile("cbo.clean (%0)" :: "r"(a) : "memory");
+  CBO_CLEAN(a);
 }
 
 static int mus_take(void);   /* below, with the rest of the music */
@@ -214,13 +215,13 @@ int digi_init()
  memset(SampleHandles, 255, sizeof(SampleHandles));
  memset(silence, 0, sizeof(silence));
  audio_cache_clean(silence, sizeof(silence));
- asm volatile("csrrci %0, mstatus, 8" : "=r"(m));
+ IRQ_OFF(m);
  AUDIO_PTR[0] = (unsigned int)silence - PSRAM_BASE;
  AUDIO_PTR[1] = (unsigned int)silence - PSRAM_BASE;
  IRQ_PENDING = IRQ_AUDIO_A | IRQ_AUDIO_B;
  IRQ_ENABLE |= IRQ_AUDIO_A | IRQ_AUDIO_B;
  AUDIO_CTRL = 1u;
- if (m & 8u) asm volatile("csrsi mstatus, 8");
+ if (m & 8u) IRQ_ON();
  digi_initialised = 1;
  return 0;
 }

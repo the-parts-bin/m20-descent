@@ -1,0 +1,27 @@
+# A test scene for the host harness (README.md, Host test harness): a new
+# pilot, level 1's start, a few turns with the lasers firing; screenshots
+# t1-NNNN.ppm. Start it with an empty OUTDIR (a pilot file changes the
+# menus). A line "1 uart \x12" first draws with the rows (Ctrl-R), "1 uart
+# \x0b" without the engine (Ctrl-K).
+30 uart test\r          # the pilot's name
+70 uart \r              # keyboard only
+100 uart \r             # New Game
+130 uart \r             # Rookie
+170 uart \r             # the briefing
+230 uart \e
+260 shot t1-0260
+260 down 0x04           # A: forward
+285 up 0x04
+290 shot t1-0290
+300 key 0x4F 300        # right arrow, 300 ms
+310 key 0xE0            # left Ctrl: fire
+314 shot t1-0314
+318 shot t1-0318
+325 key 0x4F 300
+335 key 0xE0
+339 shot t1-0339
+343 shot t1-0343
+350 quit
+# Level 2 instead: the cheats (one character every 4 frames, as a repeated
+# key needs), then the level's number:
+#   250 uart g ... (gabbagabbahey), 320 uart f ... (farmerjoe), 365 uart 2, 370 uart \r

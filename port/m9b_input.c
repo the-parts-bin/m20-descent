@@ -23,9 +23,10 @@
 #include "mouse.h"
 #include "timer.h"
 #include "m9b_map.h"
+#include "m20_hw.h"   // (the host harness's clock and UART)
 
-#define CLOCK_CNT     (*(volatile uint32_t*)(M9B_TIMING + 0xCu))
-#define UART_DATA     (*(volatile uint32_t*)M9B_UART)
+#define CLOCK_CNT     M20_CLOCK_CNT
+#define UART_DATA     M20_UART_DATA
 #define UART_RX_VALID (1u << 8)
 
 extern void generic_key_handler(int event_key, int key_state);   // main/key.c
@@ -226,6 +227,11 @@ static void poll_uart(void) {
             m20_engine_enable = !m20_engine_enable;
             printf("span engine %s\n", m20_engine_enable ? "on" : "off");
         }
+        else if (c == 0x12u) {   // Ctrl-R (tests): the span engine's rows from the mapper's edge walk or EDGE
+            extern int m20_engine_rows;
+            m20_engine_rows = !m20_engine_rows;
+            printf("span engine rows: %s\n", m20_engine_rows ? "the mapper's" : "EDGE");
+        }
 #endif
         else if (c == '\r' || c == '\n') uart_key(ARCH_KEY_ENTER, 0);
         else if (c == 8 || c == 127) uart_key(ARCH_KEY_BACKSP, 0);
@@ -332,11 +338,13 @@ void arch_key_poll(void) { event_poll(); }
 extern void trap_entry(void);   // ../../core/runtime/trap_entry.S
 
 void arch_init_start(void) {
+#ifndef M20_HOST
     asm volatile("csrw mtvec, %0" :: "r"(&trap_entry));
     IRQ_PENDING = 0xFu;
     IRQ_ENABLE |= 1u;   // vertical blank: the page flip (m9b_video.c)
     asm volatile("csrs mie, %0" :: "r"(1u << 11));
     asm volatile("csrs mstatus, %0" :: "r"(1u << 3));
+#endif
 }
 
 void arch_init(void) {

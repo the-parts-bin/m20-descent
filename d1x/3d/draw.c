@@ -63,6 +63,15 @@ static char rcsid[] = "$Id: draw.c,v 1.1.1.1 2006/03/17 19:39:04 zicodxx Exp $";
 #include "globvars.h"
 #include "texmap.h"
 #include "clipper.h"
+#ifdef M20_ENGINE	// m20: the boxes the CPU draws into in the view, for the span engine (port/m20_engine.c)
+extern void m20_cpu_drew(fix x0, fix y0, fix x1, fix y1);
+extern void m20_cpu_drew_xy(int n, const fix *xy);
+#define M20_DREW(x0, y0, x1, y1) m20_cpu_drew(x0, y0, x1, y1)
+#define M20_DREW_XY(n, xy) m20_cpu_drew_xy(n, xy)
+#else
+#define M20_DREW(x0, y0, x1, y1)
+#define M20_DREW_XY(n, xy)
+#endif
 
 void (*tmap_drawer_ptr)(grs_bitmap *bm,int nv,g3s_point **vertlist) = draw_tmap;
 void (*flat_drawer_ptr)(int nv,int *vertlist) = gr_upoly_tmap;
@@ -130,6 +139,7 @@ bool g3_draw_line(g3s_point *p0,g3s_point *p1)
 	if (p1->p3_flags&PF_OVERFLOW)
 		return must_clip_line(p0,p1,codes_or);
 
+	M20_DREW(min(p0->p3_sx,p1->p3_sx),min(p0->p3_sy,p1->p3_sy),max(p0->p3_sx,p1->p3_sx),max(p0->p3_sy,p1->p3_sy));
 	return (bool) (*line_drawer_ptr)(p0->p3_sx,p0->p3_sy,p1->p3_sx,p1->p3_sy);
 }
 #endif
@@ -213,6 +223,7 @@ bool must_clip_flat_face(int nv,g3s_codes cc)
 			Vertex_list[i*2+1] = p->p3_sy;
 		}
 	
+		M20_DREW_XY(nv,Vertex_list);
 		(*flat_drawer_ptr)(nv,(int *)Vertex_list);
 	}
 	else 
@@ -273,6 +284,7 @@ bool g3_draw_poly(int nv,g3s_point **pointlist)
 		Vertex_list[i*2+1] = p->p3_sy;
 	}
 
+	M20_DREW_XY(nv,Vertex_list);
 	(*flat_drawer_ptr)(nv,(int *)Vertex_list);
 
 	return 0;	//say it drew
@@ -390,8 +402,10 @@ int g3_draw_sphere(g3s_point *pnt,fix rad)
 
 			r2 = fixmul(rad,Matrix_scale.x);
 #ifndef __powerc
-			if (checkmuldiv(&t,r2,Canv_w2,pnt->p3_z))
+			if (checkmuldiv(&t,r2,Canv_w2,pnt->p3_z)) {
+				M20_DREW(pnt->p3_sx-t,pnt->p3_sy-t,pnt->p3_sx+t,pnt->p3_sy+t);
 				return gr_disk(pnt->p3_sx,pnt->p3_sy,t);
+			}
 #else
 			if (pnt->p3_z == 0)
 				return 0;

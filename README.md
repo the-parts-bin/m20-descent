@@ -23,15 +23,22 @@ engine (`../core/rtl/span_engine.v`) draws the 3D view's walls and robots
 bitmaps, most of the picture) to the span engine, which draws them in
 RGB565 with perspective-correct texturing straight into the frame shown,
 while the CPU keeps drawing everything else (sprites, transparent walls,
-far flat polygons, the HUD) into the 8 bpp canvas. The texture mapper's own
-edge walk gives the engine its spans, so it covers the same pixels; under
-each span the canvas gets holes (colour 255, the transparent colour), so
-that whichever drew a pixel last wins. When the frame is done the canvas's
-other pixels are written over the engine's through the palette
-(`port/m9b_video.c`, `compose()`). Frames without the engine's polygons
-(menus, briefings) are shown 8 bpp as before (the palette fades work
-there), unless the canvas still has holes (a menu over the game): then
-they're composed over the last engine frame.
+far flat polygons, the HUD) into the 8 bpp canvas. A polygon's rows go as
+EDGE commands (the engine walks its edges): the texture mapper's own edge
+walk, done a run of rows at a time, so the engine covers the same pixels
+(checked against the mapper's rows on the host).
+
+The view's canvas starts each frame all holes (colour 255, the transparent
+colour). What the CPU draws in the view (the 3D library's ways into 2D,
+the texture mappers, the portal clears) is kept as up to eight boxes; when
+an engine polygon comes over one, the engine finishes and the CPU's pixels
+there are composed onto its frame first, leaving holes, so Descent's back
+to front order holds. When the frame is done the canvas's other pixels are
+written over the engine's through the palette (`port/m9b_video.c`,
+`compose()`), which leaves the view all holes again. Frames without the
+engine (menus, briefings) are shown 8 bpp as before (the palette fades
+work there), unless the canvas still has holes (a menu over the game):
+then they're composed over the last engine frame.
 
 The game lights a polygon by picking rows of a fade table (palette remaps)
 per pixel; the engine multiplies each colour by a brightness from a small
@@ -44,7 +51,14 @@ their overlays, RLE-expanded) are cleaned from the data cache and empty the
 engine's texel cache.
 
 Ctrl-K on the terminal switches the engine off and on (as in the other
-ports). `make PROFILE=1`
+ports); Ctrl-R (tests) has the texture mapper's edge walk send a span
+command per row instead of EDGE. `make EXTRA=-DM20_CHECK` reports CPU
+drawing in the view outside the boxes (a way into 2D without its box).
+The texture mappers can draw a row from x = -1, and the flat filler to
+x = the canvas's width, a pixel of the row before or after at the other
+edge, outside the boxes: `m9b_scanline` (`port/m9b_mask.c`) cuts rows to
+the canvas (found with the host harness's check build).
+`make PROFILE=1`
 (`build-prof/`, `build-640x360-prof/`) prints the frame rate and the
 engine's counters every 5 s, the PC profile every 15 s.
 
@@ -119,6 +133,7 @@ plain C without later dependencies (PhysFS, OpenGL requirements, C++).
 | `tools/get_data.sh` | fetches and extracts the shareware data |
 | `tools/make_music.sh`, `hmp2mid.py`, `hogx.py` | render the music to WAV files on a PC (see Music) and optionally copy them to the card |
 | `tools/newgame.sh` | loads a build and starts level 1 from the UART (tests) |
+| `tools/host/host.c`, `port/m20_hw.h` | the host test harness (Host test harness), and the hardware accesses it replaces |
 | `../core/runtime/syscalls.c`, `string.c`, `trap.c`, `trap_entry.S` | the runtime all the ports share (in the core): files through FatFs, the UART console, misaligned access emulation, the trap handler and PC-sampling profiler |
 
 ## Building and the SD card
@@ -145,6 +160,50 @@ the root. `d1x.ini` in the root can add command-line options.
 There's no command line: `main()` (in `main/inferno.c`) uses the build's
 screen (`-320x240` or `-640x360`, from `RES`) and `-menu_gameres
 -automap_gameres -nocdaudio -nojoystick -tmap m9b`.
+
+## Host test harness
+
+`make host` (`make host RES=640x360`) builds `build-host/descent-host`
+(`build-host-640x360/`): the same game and port sources for 32-bit x86
+Linux (gcc-multilib), with `tools/host/host.c` for the board and the span
+engine's C model (`../core/firmware/span_emu.c`) for the engine. The port's
+hardware accesses that differ are in `port/m20_hw.h` (`M20_HOST`; the
+board build is unchanged). The program is linked at 0x800000 with a heap
+the board's size (`__heap_start` of the board build, `build/descent.elf`,
+when there is one), so frames, textures and lightmaps sit in the board's
+SDRAM window and the engine's `SDRAM_OFF` holds (checked: a pointer
+outside it stops the run). The C library's files stand in for FatFs.
+
+    build-host/descent-host DATADIR OUTDIR [SCRIPT]
+
+`DATADIR` holds `descent.hog` and `descent.pig` (`data/`); `OUTDIR` is the
+card's root (`DESCENT` there links to `DATADIR`; the pilot and
+`descent.cfg` are written there, and the screenshots). Start each run
+with an empty `OUTDIR`: a pilot file changes the menus. The game's UART
+output goes to stdout, the harness's lines start with `[host]`.
+
+Time is virtual: each read of the clock is 1 us, each frame at least
+`M20_FRAME_MS` (50), so a run is the same every time, to the pixel. The
+script's lines are `WHEN OP ARGS`, `WHEN` a frame (counted at
+`gr_update`) or virtual milliseconds (`2500ms`: menus that wait without
+drawing count no frames); `#` comments:
+
+| Op | |
+|---|---|
+| `key HID [MS]` | press a USB key (HID usage, `0x52` up arrow, `0x04` A, `0xE0` left Ctrl), released MS (100) later |
+| `down HID`, `up HID` | hold, release |
+| `uart TEXT` | bytes on the UART, with `\r`, `\e`, `\s` (space), `\xNN`: the terminal's keys, `\x12` Ctrl-R (EDGE or rows), `\x0b` Ctrl-K (the engine off) |
+| `shot NAME` | the picture shown, made from the line table and palette as the video hardware does, at the game's resolution, to `OUTDIR/NAME.ppm` |
+| `quit` | |
+
+`M20_FRAMES=N` stops after frame N, `M20_SHOTS=a,b,...` saves those frames
+(`fNNNNN.ppm`), `M20_SHOT_FULL=1` saves the whole 1280 x 720 picture.
+`tools/host/level1.txt` makes a pilot, starts level 1 and takes a few
+screenshots; with a first line `1 uart \x12` (rows) the pictures are the
+same as with EDGE, to the pixel. At exit the harness prints the heap's
+peak and the engine model's counters (`span_emu_stats`). `make host
+HB=build-host-chk EXTRA=-DM20_CHECK` reports CPU drawing outside the boxes.
+Sound is mixed and thrown away; there's no window.
 
 ## Video
 
