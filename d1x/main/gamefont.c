@@ -207,7 +207,10 @@ void gamefont_init()
 		// HDG: commented, these files are not available in the normal
 		// d1data files since they are d2 files
 		// addfontconf(i,640,Gamefont_filenames_h[i]);
-		addfontconf(i,640,Gamefont_filenames_h[i]); // ZICO - addition to use D2 fonts
+		// M20: only when the file is there (D2's fonts; the shareware hog
+		// has none, and each miss put "Couldn't find font file" on the HUD)
+		if (cfexist(Gamefont_filenames_h[i]))
+			addfontconf(i,640,Gamefont_filenames_h[i]); // ZICO - addition to use D2 fonts
 		addfontconf(i,0,Gamefont_filenames_l[i]); // ZICO - but not in small resolutions...
 	}
 	// HDG: uncommented, these addon files can be easily added
