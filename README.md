@@ -7,8 +7,8 @@ from SDRAM, uses picolibc, and reads the game data from the SD card
 through the core firmware's SD driver and FatFs.
 
 **m20:** this is the m9b port (m9b-descent at `339b995`) moved to the m20:
-the m20's CPU flags (the F extension, Zicboz), its clock (54 MHz, from
-`../core/firmware/clock.h`), its flash disk driver, and video for its
+the m20's CPU flags (the F extension, Zicboz), its clock (60 MHz, from
+`../core/firmware/clock.h`; 54 MHz until 2026-11-16), its flash disk driver, and video for its
 1280 x 720 picture (720 lines; columns doubled by the line table and, at
 320 wide, once more in the copy). It starts at 320 x 240 (each pixel 4 x 3
 on the screen; outside 320 x 200, D1X's view is full screen with the HUD
@@ -58,12 +58,20 @@ The texture mappers can draw a row from x = -1, and the flat filler to
 x = the canvas's width, a pixel of the row before or after at the other
 edge, outside the boxes: `m9b_scanline` (`port/m9b_mask.c`) cuts rows to
 the canvas (found with the host harness's check build).
+
+The depth test is written off with the buffer registers every frame
+(`SPAN_W(26, 0)`): Descent draws without z (its z base is a one-row
+`zdummy`), but `SPAN_ZTEST` survives every reset, and left on by a game
+run before (Quake, TRX) it made the engine write depths at
+zdummy − target past each pixel, into Descent's memory (a trap in FatFs
+or a black screen at start-up). The firmware also clears it before
+starting a program.
 `make PROFILE=1`
 (`build-prof/`, `build-640x360-prof/`) prints the frame rate and the
 engine's counters every 5 s, the PC profile every 15 s.
 
-Measured on the board (2026-11-08, level 1's start; the CPU numbers are
-the m9b port's texture mapper):
+Measured on the board at 54 MHz (2026-11-08, level 1's start; the CPU
+numbers are the m9b port's texture mapper):
 
 | | engine | CPU only |
 |---|---|---|
@@ -123,6 +131,7 @@ plain C without later dependencies (PhysFS, OpenGL requirements, C++).
 | `port/m9b_input.c` | start-up (traps, interrupts), the timer, keyboard (USB and UART) into `main/key.c`, the mouse (D1X's SDL mouse functions), joystick stubs |
 | `port/m9b_video.c` | `gr_init`, `gr_set_mode`, `gr_update` and the palette functions; screenshots over the UART |
 | `port/m9b_digi.c` | D1X's `arch/sdl/digi.c` (sound slots, sounds linked to objects and positions) with the m9b audio mixer in place of SDL's |
+| `port/m20_engine.c`, `port/m20_engine.h` | the span engine's driver: EDGE rows, the CPU's boxes, the composing hooks (Span engine) |
 | `port/m9b_tmap.c` | the perspective texture mapper by 16-pixel spans (`-tmap m9b`) |
 | `port/m9b_mask.c` | the cockpit mask: the 3D view's scanlines cut to the cockpit's transparent runs (Performance) |
 | `port/m9b_memprof.c` | measurement builds only (`EXTRA=-DM9B_MEMPROF LDEXTRA=-Wl,--wrap=memcpy`): `memcpy`'s callers and sizes |
@@ -276,7 +285,7 @@ samples, with D1X's pan and volume, and the music on top at 24 kHz.
 
 Descent's songs are HMP files (HMI's MIDI variant) in `descent.hog`,
 played through an OPL2 or General MIDI synthesizer, none of which fits
-the CPU. `tools/make_music.sh descent.hog OUTDIR [--upload]` takes them out
+the CPU. `tools/make_music.sh descent.hog OUTDIR [--upload | --to CARDDIR]` takes them out
 (`tools/hogx.py`), converts them to standard MIDI (`tools/hmp2mid.py`: HMI's
 delta times, the HMP tempo as the division at 1,000,000 us per quarter
 note), renders them with libADLMIDI (`../core/tools/midirender`: Nuked
@@ -291,7 +300,7 @@ filled from the card, as Doom's music; the audio interrupt adds a sample
 per 2 output frames. D1X's music volume (0..128, 64 by default) scales it,
 64 playing the render as it is. A song without a file is silent.
 
-## Performance
+## Performance (the m9b port, CPU texture mapper)
 
 About 10 fps in the first level, from 5.0 at first:
 - **Texture mapping** (two thirds of the time at first): D1X's C mapper
@@ -327,7 +336,7 @@ About 10 fps in the first level, from 5.0 at first:
   keys for repeats (6%); now only held keys are checked, and a key event
   finds its key through a table (`main/key.c`).
 
-Where the time goes now, timed directly (the profile build's phase
+Where the time went on the m9b, timed directly (the profile build's phase
 timers): `render_frame` about 84% of the time, of which the texture
 mapper's scanlines 37% (about 40 cycles per pixel) and the rest of
 `draw_tmap` (polygon and scanline set-up) about 20%; the cockpit and
@@ -359,11 +368,27 @@ Marked `M9B`:
   it, as white rectangles).
 - `include/strutil.h`, `misc/strutil.c`: picolibc's `strupr`/`strlwr`.
 
+Marked `M20` (the span engine and the m20's screen):
+- `main/game.c`, `main/render.c`, `main/endlevel.c`, `3d/draw.c`,
+  `3d/rod.c`, `texmap/ntmap.c`, `texmap/tmapflat.c`: the opaque textured
+  polygons to the span engine (`port/m20_engine.c`), and the boxes of what
+  the CPU draws in the view (`m20_cpu_drew`).
+- `main/piggy.c`, `main/texmerge.c`, `2d/rle.c`: textures written to SDRAM
+  for the engine (`m20_tex_written`; `piggy.c` moves their colours off
+  224..253).
+- `main/inferno.c`: the screen from the Makefile's `RES` (`M20_SCREEN`).
+- `main/playsave.c`: the build's screen wins over the pilot's saved
+  window size.
+- `main/gamefont.c`: D2's high-resolution fonts only when the file is
+  there (the shareware hog has none; each miss put "Couldn't find font
+  file" on the HUD).
+
 ## Next steps
 
 - Music: the end-of-level and end-game songs (not in the shareware).
-- Speed: group the hot code (the fetch L1 misses), the texture mapper's
-  lighting and texture loads. (Page flipping instead of
+- Speed: the CPU's share of a frame (the composing, the holes under the
+  spans, each polygon's setup), and grouping the hot code (the fetch L1
+  misses). (Page flipping instead of
   `gr_update`'s copy would save 2%, but menus and the status bar rely on
   the screen keeping the last frame.)
 - The pilot files and configuration in `DESCENT/` instead of the root.
