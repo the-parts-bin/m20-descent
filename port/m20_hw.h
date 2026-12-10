@@ -15,7 +15,7 @@
 uint32_t m20_host_clock(void);              /* CLOCK_CNT: virtual time, on 1 us a read */
 uint32_t m20_host_clock_peek(void);         /* the same without moving it on (for measurements:
                                              * the game's time doesn't depend on them) */
-uint32_t m20_host_uart_rx(void);            /* the UART's data register: the script's bytes */
+uint32_t m20_host_uart_rx(void);            /* the UART's data register: the script's bytes (uart_rx.c) */
 void m20_host_vblank(void);                 /* a vertical blank now (waiting for one) */
 void m20_host_frame(void);                  /* gr_update has a frame ready */
 uint32_t m20_host_sdram_off(const void *p); /* SDRAM_OFF, checked */
@@ -23,7 +23,6 @@ void span_emu_write(uint32_t reg, uint32_t v);
 uint32_t span_emu_read(uint32_t reg);
 #define M20_CLOCK_CNT    m20_host_clock()
 #define M20_CLOCK_PEEK   m20_host_clock_peek()
-#define M20_UART_DATA    m20_host_uart_rx()
 #define SPAN_W(r, v)     span_emu_write((r), (v))
 #define SPAN_R(r)        span_emu_read(r)
 #define CBO_CLEAN(a)     ((void)(a))
@@ -33,7 +32,6 @@ uint32_t span_emu_read(uint32_t reg);
 #else
 #define M20_CLOCK_CNT    (*(volatile uint32_t*)(M9B_TIMING + 0xCu))
 #define M20_CLOCK_PEEK   (*(volatile uint32_t*)(M9B_TIMING + 0xCu))
-#define M20_UART_DATA    (*(volatile uint32_t*)M9B_UART)
 #define SPAN_W(r, v)     (((volatile uint32_t *)0x490000u)[r] = (v))
 #define SPAN_R(r)        (((volatile uint32_t *)0x490000u)[r])
 #define CBO_CLEAN(a)     asm volatile("cbo.clean (%0)" :: "r"(a) : "memory")

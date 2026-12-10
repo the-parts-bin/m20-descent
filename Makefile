@@ -67,7 +67,7 @@ GAME_SRC := $(MAIN:%=$(D)/main/%.c) \
             $(addprefix $(D)/misc/, error.c d_io.c d_glob.c strutil.c strio.c d_delay.c compare.c d_slash.c)
 PORT_SRC := $(wildcard port/*.c) $(CORE_RT)/syscalls.c $(CORE_RT)/string.c $(CORE_RT)/trap.c $(CORE_RT)/shot.c
 PORT_ASM := $(CORE_RT)/trap_entry.S
-FW_SRC   := $(CORE_FW)/sd.c $(CORE_FW)/diskio.c $(CORE_FW)/flashdisk.c $(CORE_FW)/fatfs/ff.c $(CORE_FW)/fatfs/ffunicode.c
+FW_SRC   := $(CORE_FW)/uart_rx.c $(CORE_FW)/sd.c $(CORE_FW)/diskio.c $(CORE_FW)/flashdisk.c $(CORE_FW)/fatfs/ff.c $(CORE_FW)/fatfs/ffunicode.c
 SRC      := $(GAME_SRC) $(PORT_SRC) $(FW_SRC)
 OBJ      = $(patsubst %.c,$(B)/%.o,$(notdir $(SRC))) $(patsubst %.S,$(B)/%.o,$(notdir $(PORT_ASM)))
 
@@ -123,7 +123,7 @@ comma := ,
 BOARD_ELF = $(B)/descent.elf
 M20_HEAP ?= $(if $(wildcard $(BOARD_ELF)),$(shell printf '0x%x' $$(( 0xFE0000 - 0x$$($(CROSS)nm $(BOARD_ELF) | awk '$$3 == "__heap_start" { print $$1 }') ))),0x540000)
 HOST_PORT := $(filter-out port/m9b_posix.c,$(wildcard port/*.c))
-HOST_SRC  := $(GAME_SRC) $(HOST_PORT) $(CORE_FW)/span_emu.c tools/host/host.c
+HOST_SRC  := $(GAME_SRC) $(HOST_PORT) $(CORE_FW)/span_emu.c $(CORE_FW)/uart_rx.c tools/host/host.c
 HOST_OBJ  = $(patsubst %.c,$(HB)/%.o,$(notdir $(HOST_SRC)))
 HOST_CFLAGS := -m32 -msse2 -mfpmath=sse -fno-pie -fno-builtin-strcpy -O2 -g -ffunction-sections -fdata-sections -std=gnu89 -funsigned-char -fcommon -fno-strict-aliasing \
            -DM9B -DM20 -DM20_ENGINE -DM20_HOST -DM20_SCREEN=\"-$(RES)\" -DNO_ASM -D__LINUX__ -DSHAREWARE -DNMONO -DRELEASE -DNDEBUG \
@@ -146,7 +146,7 @@ host: $(HB)/descent-host
 $(HB)/%.o: %.c Makefile | $(HB)
 	gcc $(HOST_CFLAGS) -c $< -o $@
 
-$(patsubst %.c,$(HB)/%.o,$(notdir $(HOST_PORT) $(CORE_FW)/span_emu.c tools/host/host.c)): HOST_CFLAGS += -std=gnu11 -D_GNU_SOURCE
+$(patsubst %.c,$(HB)/%.o,$(notdir $(HOST_PORT) $(CORE_FW)/span_emu.c $(CORE_FW)/uart_rx.c tools/host/host.c)): HOST_CFLAGS += -std=gnu11 -D_GNU_SOURCE
 $(HB)/host.o: HOST_CFLAGS += $(HOST_SDL_CFLAGS)
 
 $(HB)/descent-host: $(HOST_OBJ) Makefile

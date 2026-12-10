@@ -9,6 +9,9 @@
 // until 150 ms after its last repeat. The UART also takes tools/d1.py's
 // screenshot request (0x1C, see m9b_video.c).
 //
+// A keyboard and mouse on the computer, over the UART (uart_rx.h), count
+// as a third USB port's.
+//
 // Mouse: motion from the hardware's running sums of every report, buttons
 // from the last report; the functions are D1X's SDL mouse driver's.
 #include <stdint.h>
@@ -23,11 +26,10 @@
 #include "mouse.h"
 #include "timer.h"
 #include "m9b_map.h"
-#include "m20_hw.h"   // (the host harness's clock and UART)
+#include "m20_hw.h"   // (the host harness's clock)
+#include "uart_rx.h"  // ../../core/firmware
 
 #define CLOCK_CNT     M20_CLOCK_CNT
-#define UART_DATA     M20_UART_DATA
-#define UART_RX_VALID (1u << 8)
 
 extern void generic_key_handler(int event_key, int key_state);   // main/key.c
 extern void m9b_screenshot(void);                                // m9b_video.c
@@ -202,9 +204,8 @@ static int hid_of_char(unsigned char c, int *shift) {
 static void poll_uart(void) {
     uint32_t now = ms_now();
     if (esc_state && now - esc_time > 30u) { esc_state = 0; uart_key(ARCH_KEY_ESC, 0); }
-    for (;;) {
-        uint32_t d = UART_DATA;
-        if (!(d & UART_RX_VALID)) break;
+    uart_rx_poll();
+    for (int d; (d = uart_rx_char()) >= 0;) {
         unsigned char c = (unsigned char)d;
         if (esc_state == 1) {
             esc_state = c == '[' ? 2u : 0u;
@@ -261,7 +262,7 @@ static struct {
     uint32_t type, count;
     uint8_t keys[4], mods, buttons;
     uint32_t pos;
-} usb[2];
+} usb[3];   // [2]: the computer's keyboard and mouse
 
 static int key_in(uint8_t k, const uint8_t *keys) {
     for (int i = 0; i < 4; i++)
@@ -278,16 +279,36 @@ static void usb_keys_changed(const uint8_t *old_keys, uint8_t old_mods, const ui
         if (keys[i] > 3u && !key_in(keys[i], old_keys)) generic_key_handler(keys[i], 1);
 }
 
+static void usb_buttons(uint32_t p, uint8_t b) {
+    for (int i = 0; i < 3; i++)   // HID bit 0 left, 1 right, 2 middle
+        if (((b ^ usb[p].buttons) >> i) & 1u)
+            mouse_button(i == 0 ? MB_LEFT : i == 1 ? MB_RIGHT : MB_MIDDLE, (b >> i) & 1);
+    usb[p].buttons = b;
+}
+
+static void remote_poll(void) {   // (after poll_uart)
+    uart_report_t r;
+    while (uart_rx_report(&r)) {
+        if (r.kbd) {
+            usb_keys_changed(usb[2].keys, usb[2].mods, r.keys, r.mods);
+            memcpy(usb[2].keys, r.keys, 4);
+            usb[2].mods = r.mods;
+        } else {
+            if (r.dx || r.dy) mouse_motion(r.dx, r.dy);
+            usb_buttons(2, r.buttons);
+        }
+    }
+}
+
 static void usb_poll(void) {
     static const uint8_t none[4];
     for (uint32_t p = 0; p < 2u; p++) {
         uint32_t st = USB_STATUS(p), type = st & 3u, count = st >> 8 & 0xFFu;
         if (type != usb[p].type) {   // unplugged or replaced: release everything
             usb_keys_changed(usb[p].keys, usb[p].mods, none, 0);
-            for (int b = 0; b < 3; b++)
-                if ((usb[p].buttons >> b) & 1u) mouse_button(b == 0 ? MB_LEFT : b == 1 ? MB_RIGHT : MB_MIDDLE, 0);
+            usb_buttons(p, 0);
             memset(usb[p].keys, 0, 4);
-            usb[p].mods = usb[p].buttons = 0;
+            usb[p].mods = 0;
             usb[p].pos = USB_MOUSE_POS(p);
             usb[p].type = type;
             usb[p].count = count;
@@ -298,11 +319,7 @@ static void usb_poll(void) {
             int dx = (int16_t)(pos - usb[p].pos), dy = (int16_t)((pos >> 16) - (usb[p].pos >> 16));
             usb[p].pos = pos;
             if (dx || dy) mouse_motion(dx, dy);
-            uint8_t b = (uint8_t)(USB_MOUSE(p) & 7u);
-            for (int i = 0; i < 3; i++)   // HID bit 0 left, 1 right, 2 middle
-                if (((b ^ usb[p].buttons) >> i) & 1u)
-                    mouse_button(i == 0 ? MB_LEFT : i == 1 ? MB_RIGHT : MB_MIDDLE, (b >> i) & 1);
-            usb[p].buttons = b;
+            usb_buttons(p, (uint8_t)(USB_MOUSE(p) & 7u));
             continue;
         }
         if (type != 1u || count == usb[p].count) continue;
@@ -319,6 +336,7 @@ static void usb_poll(void) {
 void event_poll(void) {
     poll_uart();
     usb_poll();
+    remote_poll();
     m9b_digi_poll();
 }
 

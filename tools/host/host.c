@@ -390,7 +390,7 @@ static void push(queue_t *q, step_t s) {
     q->v[i] = s;
 }
 
-static char *unescape(const char *s) {
+static char *unescape(const char *s, int *len) {   // (\x00 counts: the length)
     char *o = __real_malloc(strlen(s) + 1), *d = o;
     while (*s) {
         if (*s != '\\') { *d++ = *s++; continue; }
@@ -406,6 +406,7 @@ static char *unescape(const char *s) {
         }
     }
     *d = 0;
+    *len = (int)(d - o);
     return o;
 }
 
@@ -444,7 +445,7 @@ static void load_script(const char *path) {
         if (!strcmp(op, "uart")) {
             char *e = rest + strlen(rest);
             while (e > rest && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\r')) *--e = 0;
-            s.op = UART; s.text = unescape(rest);
+            s.op = UART; s.text = unescape(rest, &s.a);
         } else if (!strcmp(op, "shot")) {
             s.op = SHOT; s.text = __real_malloc(strlen(rest) + 1); strcpy(s.text, rest);
             char *e = strpbrk(s.text, " \t\r");
@@ -488,7 +489,7 @@ static void do_step(step_t *s) {
         report_keys();
         break;
     case UART:
-        for (const char *c = s->text; *c; c++) {
+        for (const char *c = s->text; c < s->text + s->a; c++) {
             uart_q[uart_tail % sizeof(uart_q)] = (uint8_t)*c;
             uart_tail++;
         }

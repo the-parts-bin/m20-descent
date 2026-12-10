@@ -97,8 +97,8 @@ Start it from the boot screen's browser (`DESCENT.BIN` on the card), or
 with `../core/tools/run.py build/descent.bin`. The first start asks for a
 pilot name and an input device.
 
-**Input:** USB keyboards and mice on either USB port, and the terminal's
-keys (arrows, Enter, Esc, printable characters), with Descent's controls
+**Input:** USB keyboards and mice on either USB port, the computer's over
+the serial port (`../core/README.md`), and the terminal's keys (arrows, Enter, Esc, printable characters), with Descent's controls
 (configurable in Options, Controls).
 
 **License:** the Parallax license (`LICENSE`, a copy of `d1x/license.txt`): free for
@@ -201,7 +201,7 @@ drawing count no frames); `#` comments:
 |---|---|
 | `key HID [MS]` | press a USB key (HID usage, `0x52` up arrow, `0x04` A, `0xE0` left Ctrl), released MS (100) later |
 | `down HID`, `up HID` | hold, release |
-| `uart TEXT` | bytes on the UART, with `\r`, `\e`, `\s` (space), `\xNN`: the terminal's keys, `\x12` Ctrl-R (EDGE or rows), `\x0b` Ctrl-K (the engine off) |
+| `uart TEXT` | bytes on the UART, with `\r`, `\e`, `\s` (space), `\xNN`: the terminal's keys, keyboard and mouse reports (`\xf5K...`), `\x12` Ctrl-R (EDGE or rows), `\x0b` Ctrl-K (the engine off) |
 | `shot NAME` | the picture shown, made from the line table and palette as the video hardware does, at the game's resolution, to `OUTDIR/NAME.ppm` |
 | `quit` | |
 
